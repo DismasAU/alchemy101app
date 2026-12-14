@@ -69,7 +69,6 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.dismasau.alchemy101.data.repo.BarcodeLookup
 import io.github.dismasau.alchemy101.data.repo.FoodRepository
 import io.github.dismasau.alchemy101.domain.Barcode
-import io.github.dismasau.alchemy101.domain.MealSlot
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -125,7 +124,7 @@ class ScanViewModel @Inject constructor(private val foods: FoodRepository) : Vie
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ScanScreen(
-    slot: MealSlot,
+    title: String,
     onBack: () -> Unit,
     onFound: (Long) -> Unit,
     onAddFromLabel: (barcode: String, name: String?, brand: String?) -> Unit,
@@ -162,7 +161,7 @@ fun ScanScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Scan for ${slot.label}") },
+                title = { Text(title) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")

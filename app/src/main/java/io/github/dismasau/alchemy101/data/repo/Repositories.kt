@@ -12,6 +12,15 @@ import io.github.dismasau.alchemy101.data.local.FoodDao
 import io.github.dismasau.alchemy101.data.local.FoodEntity
 import io.github.dismasau.alchemy101.data.local.GoalDao
 import io.github.dismasau.alchemy101.data.local.GoalEntity
+import io.github.dismasau.alchemy101.data.local.IngredientDetail
+import io.github.dismasau.alchemy101.data.local.MealRecap
+import io.github.dismasau.alchemy101.data.local.RecipeDao
+import io.github.dismasau.alchemy101.data.local.RecipeEntity
+import io.github.dismasau.alchemy101.data.local.RecipeIngredientEntity
+import io.github.dismasau.alchemy101.data.local.RecipeSummary
+import io.github.dismasau.alchemy101.data.local.SavedMealDao
+import io.github.dismasau.alchemy101.data.local.SavedMealEntity
+import io.github.dismasau.alchemy101.data.local.SavedMealItemEntity
 import io.github.dismasau.alchemy101.data.local.ServingEntity
 import io.github.dismasau.alchemy101.data.off.OffApi
 import io.github.dismasau.alchemy101.data.off.OffMapper
@@ -22,8 +31,10 @@ import io.github.dismasau.alchemy101.domain.Barcode
 import io.github.dismasau.alchemy101.domain.EnergyUnit
 import io.github.dismasau.alchemy101.domain.FoodSource
 import io.github.dismasau.alchemy101.domain.MealSlot
+import io.github.dismasau.alchemy101.domain.Nutrients
 import io.github.dismasau.alchemy101.domain.NutritionMath
 import io.github.dismasau.alchemy101.domain.SearchQuery
+import io.github.dismasau.alchemy101.domain.sum
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
@@ -176,12 +187,107 @@ class FoodRepository @Inject constructor(
     suspend fun deleteServing(id: Long) = foodDao.deleteServing(id)
 }
 
+/**
+ * An amount of a food or recipe worked out against the data as it is now, ready to be
+ * written to the diary as a snapshot.
+ */
+data class Portion(
+    val foodId: Long? = null,
+    val recipeId: Long? = null,
+    val servingId: Long? = null,
+    /** Number of servings, or grams/ml when [servingLabel] is null. */
+    val quantity: Double,
+    val grams: Double?,
+    val name: String,
+    val servingLabel: String? = null,
+    val isLiquid: Boolean = false,
+    val nutrients: Nutrients,
+) {
+    companion object {
+        const val RECIPE_SERVING = "serving"
+
+        /** [quantity] of [serving], or [quantity] grams/ml when [serving] is null. */
+        fun ofFood(food: FoodEntity, serving: ServingEntity?, quantity: Double): Portion {
+            val grams = NutritionMath.servingGrams(serving?.grams ?: 1.0, quantity)
+            return Portion(
+                foodId = food.id,
+                servingId = serving?.id,
+                quantity = quantity,
+                grams = grams,
+                name = listOfNotNull(food.name, food.brand?.takeIf { it.isNotBlank() }).joinToString(", "),
+                servingLabel = serving?.label,
+                isLiquid = food.isLiquid,
+                nutrients = NutritionMath.forGrams(food.per100(), grams),
+            )
+        }
+
+        /**
+         * [quantity] servings of a recipe, or [quantity] grams of the finished dish when
+         * [byWeight]. Null when asked for by weight and the recipe has no cooked weight.
+         */
+        fun ofRecipe(summary: RecipeSummary, byWeight: Boolean, quantity: Double): Portion? {
+            val recipe = summary.recipe
+            if (recipe.servingsYield <= 0) return null
+            return if (byWeight) {
+                val cooked = recipe.cookedWeightGrams?.takeIf { it > 0 } ?: return null
+                Portion(
+                    recipeId = recipe.id,
+                    quantity = quantity,
+                    grams = quantity,
+                    name = recipe.name,
+                    nutrients = NutritionMath.forGrams(NutritionMath.recipePer100g(summary.total(), cooked), quantity),
+                )
+            } else {
+                Portion(
+                    recipeId = recipe.id,
+                    quantity = quantity,
+                    grams = summary.servingGrams()?.let { it * quantity },
+                    name = recipe.name,
+                    servingLabel = RECIPE_SERVING,
+                    nutrients = summary.perServing() * quantity,
+                )
+            }
+        }
+    }
+}
+
 @Singleton
 class DiaryRepository @Inject constructor(
     private val diaryDao: DiaryDao,
     private val foodDao: FoodDao,
+    private val recipeDao: RecipeDao,
 ) {
     fun observeDay(date: LocalDate): Flow<List<DiaryEntryEntity>> = diaryDao.observeDay(date)
+
+    suspend fun day(date: LocalDate): List<DiaryEntryEntity> = diaryDao.getDay(date)
+
+    /** Recent meals that could be copied into [slot] on [date], newest first. */
+    suspend fun recentMeals(date: LocalDate, slot: MealSlot): List<MealRecap> = diaryDao.recentMeals(date, slot)
+
+    /** Writes [portion] to the diary as a snapshot. */
+    suspend fun log(date: LocalDate, slot: MealSlot, portion: Portion, now: Long = System.currentTimeMillis()): Long {
+        val id = diaryDao.insert(
+            DiaryEntryEntity(
+                date = date,
+                mealSlot = slot,
+                foodId = portion.foodId,
+                recipeId = portion.recipeId,
+                servingId = portion.servingId,
+                quantity = portion.quantity,
+                grams = portion.grams,
+                nameSnapshot = portion.name,
+                servingLabel = portion.servingLabel,
+                isLiquid = portion.isLiquid,
+                energyKj = portion.nutrients.energyKj,
+                protein = portion.nutrients.protein,
+                carbs = portion.nutrients.carbs,
+                fat = portion.nutrients.fat,
+                loggedAt = now,
+            ),
+        )
+        portion.foodId?.let { foodDao.touch(it, now) }
+        return id
+    }
 
     /**
      * Logs [quantity] of [serving], or [quantity] grams/ml when [serving] is null,
@@ -194,30 +300,66 @@ class DiaryRepository @Inject constructor(
         serving: ServingEntity?,
         quantity: Double,
         now: Long = System.currentTimeMillis(),
-    ): Long {
-        val grams = NutritionMath.servingGrams(serving?.grams ?: 1.0, quantity)
-        val nutrients = NutritionMath.forGrams(food.per100(), grams)
-        val id = diaryDao.insert(
-            DiaryEntryEntity(
-                date = date,
-                mealSlot = slot,
-                foodId = food.id,
-                servingId = serving?.id,
-                quantity = quantity,
-                grams = grams,
-                nameSnapshot = listOfNotNull(food.name, food.brand?.takeIf { it.isNotBlank() })
-                    .joinToString(", "),
-                servingLabel = serving?.label,
-                isLiquid = food.isLiquid,
-                energyKj = nutrients.energyKj,
-                protein = nutrients.protein,
-                carbs = nutrients.carbs,
-                fat = nutrients.fat,
-                loggedAt = now,
-            ),
+    ): Long = log(date, slot, Portion.ofFood(food, serving, quantity), now)
+
+    /** Logs servings of a recipe, or grams of it when [byWeight]. Null if that cannot be worked out. */
+    suspend fun logRecipe(
+        date: LocalDate,
+        slot: MealSlot,
+        recipeId: Long,
+        byWeight: Boolean,
+        quantity: Double,
+        now: Long = System.currentTimeMillis(),
+    ): Long? {
+        val summary = recipeDao.summary(recipeId) ?: return null
+        val portion = Portion.ofRecipe(summary, byWeight, quantity) ?: return null
+        return log(date, slot, portion, now)
+    }
+
+    /** Copies one meal into [toSlot] on [toDate]. Returns the ids of the new entries. */
+    suspend fun copyMeal(
+        fromDate: LocalDate,
+        fromSlot: MealSlot,
+        toDate: LocalDate,
+        toSlot: MealSlot,
+        now: Long = System.currentTimeMillis(),
+    ): List<Long> = diaryDao.getMeal(fromDate, fromSlot).map { log(toDate, toSlot, current(it), now) }
+
+    /** Copies every meal of [fromDate] into the same meals on [toDate]. */
+    suspend fun copyDay(fromDate: LocalDate, toDate: LocalDate, now: Long = System.currentTimeMillis()): List<Long> =
+        diaryDao.getDay(fromDate).map { log(toDate, it.mealSlot, current(it), now) }
+
+    /**
+     * The same amount as [entry], worked out again from the food or recipe as it is now, so
+     * a copy picks up corrections made since. Falls back to the old snapshot when the food
+     * or recipe is gone.
+     */
+    private suspend fun current(entry: DiaryEntryEntity): Portion {
+        val snapshot = Portion(
+            foodId = entry.foodId,
+            recipeId = entry.recipeId,
+            servingId = entry.servingId,
+            quantity = entry.quantity,
+            grams = entry.grams,
+            name = entry.nameSnapshot,
+            servingLabel = entry.servingLabel,
+            isLiquid = entry.isLiquid,
+            nutrients = entry.nutrients(),
         )
-        foodDao.touch(food.id, now)
-        return id
+        entry.foodId?.let { foodId ->
+            val food = foodDao.getById(foodId) ?: return snapshot
+            val serving = entry.servingId?.let { foodDao.servingById(it) }
+            return if (serving != null) {
+                Portion.ofFood(food, serving, entry.quantity)
+            } else {
+                Portion.ofFood(food, null, entry.grams ?: entry.quantity)
+            }
+        }
+        entry.recipeId?.let { recipeId ->
+            val summary = recipeDao.summary(recipeId) ?: return snapshot
+            return Portion.ofRecipe(summary, byWeight = entry.servingLabel == null, entry.quantity) ?: snapshot
+        }
+        return snapshot
     }
 
     /** Changes an entry's quantity by rescaling its snapshot. */
@@ -236,6 +378,105 @@ class DiaryRepository @Inject constructor(
     }
 
     suspend fun delete(id: Long) = diaryDao.delete(id)
+
+    suspend fun deleteAll(ids: List<Long>) = diaryDao.deleteAll(ids)
+}
+
+@Singleton
+class RecipeRepository @Inject constructor(private val recipeDao: RecipeDao) {
+    fun observeRecipes(): Flow<List<RecipeSummary>> = recipeDao.observeSummaries()
+
+    fun observe(id: Long): Flow<RecipeSummary?> = recipeDao.observeSummary(id)
+
+    suspend fun recipe(id: Long): RecipeEntity? = recipeDao.getById(id)
+
+    suspend fun ingredients(recipeId: Long): List<IngredientDetail> = recipeDao.ingredients(recipeId)
+
+    suspend fun save(recipe: RecipeEntity, ingredients: List<RecipeIngredientEntity>): Long =
+        recipeDao.save(recipe, ingredients)
+
+    /** Hides the recipe. Diary entries and saved meals that use it keep working. */
+    suspend fun archive(id: Long) = recipeDao.archive(id)
+}
+
+/** One line of a saved meal with its amount worked out; [portion] is null if its food or recipe is gone. */
+data class SavedMealLine(val item: SavedMealItemEntity, val portion: Portion?)
+
+data class SavedMealSummary(val meal: SavedMealEntity, val itemCount: Int, val total: Nutrients)
+
+@Singleton
+class SavedMealRepository @Inject constructor(
+    private val savedMealDao: SavedMealDao,
+    private val foodDao: FoodDao,
+    private val recipeDao: RecipeDao,
+    private val diary: DiaryRepository,
+) {
+    fun observeMeals(): Flow<List<SavedMealSummary>> = savedMealDao.observeAll().map { meals ->
+        meals.map { SavedMealSummary(it.meal, it.itemCount, lines(it.meal.id).mapNotNull { line -> line.portion?.nutrients }.sum()) }
+    }
+
+    suspend fun meal(id: Long): SavedMealEntity? = savedMealDao.getById(id)
+
+    suspend fun lines(mealId: Long): List<SavedMealLine> =
+        savedMealDao.items(mealId).map { SavedMealLine(it, portion(it)) }
+
+    /** The item's amount against the food or recipe as it is now. */
+    suspend fun portion(item: SavedMealItemEntity): Portion? {
+        item.foodId?.let { foodId ->
+            val food = foodDao.getById(foodId) ?: return null
+            val serving = item.servingId?.let { foodDao.servingById(it) }
+            return if (serving != null) {
+                Portion.ofFood(food, serving, item.quantity)
+            } else {
+                Portion.ofFood(food, null, item.grams ?: item.quantity)
+            }
+        }
+        item.recipeId?.let { recipeId ->
+            val summary = recipeDao.summary(recipeId) ?: return null
+            return Portion.ofRecipe(summary, byWeight = item.grams != null, item.quantity)
+        }
+        return null
+    }
+
+    /** Saves a meal from the diary as a named combination. Null when there is nothing to save. */
+    suspend fun saveFromEntries(name: String, entries: List<DiaryEntryEntity>, now: Long = System.currentTimeMillis()): Long? {
+        val items = entries.mapNotNull(::itemFor)
+        if (items.isEmpty()) return null
+        return savedMealDao.save(SavedMealEntity(name = name, createdAt = now), items)
+    }
+
+    suspend fun save(meal: SavedMealEntity, items: List<SavedMealItemEntity>): Long = savedMealDao.save(meal, items)
+
+    suspend fun delete(id: Long) = savedMealDao.delete(id)
+
+    /** Logs every item of the meal. Returns the ids of the new diary entries. */
+    suspend fun log(mealId: Long, date: LocalDate, slot: MealSlot, now: Long = System.currentTimeMillis()): List<Long> =
+        lines(mealId).mapNotNull { line -> line.portion?.let { diary.log(date, slot, it, now) } }
+
+    companion object {
+        fun itemFor(portion: Portion) = SavedMealItemEntity(
+            savedMealId = 0,
+            foodId = portion.foodId,
+            recipeId = portion.recipeId,
+            servingId = portion.servingId,
+            quantity = portion.quantity,
+            // For a recipe, a weight here means "this many grams" rather than servings.
+            grams = if (portion.recipeId != null && portion.servingLabel != null) null else portion.grams,
+        )
+
+        /** Entries whose food or recipe has since gone cannot be re-logged, so they are left out. */
+        fun itemFor(entry: DiaryEntryEntity): SavedMealItemEntity? {
+            if (entry.foodId == null && entry.recipeId == null) return null
+            return SavedMealItemEntity(
+                savedMealId = 0,
+                foodId = entry.foodId,
+                recipeId = entry.recipeId,
+                servingId = entry.servingId,
+                quantity = entry.quantity,
+                grams = if (entry.recipeId != null && entry.servingLabel != null) null else entry.grams,
+            )
+        }
+    }
 }
 
 @Singleton

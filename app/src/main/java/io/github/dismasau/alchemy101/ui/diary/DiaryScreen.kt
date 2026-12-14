@@ -12,6 +12,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
@@ -20,10 +23,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FloatingActionButton
@@ -31,12 +37,20 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -44,11 +58,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.dismasau.alchemy101.data.local.DiaryEntryEntity
+import io.github.dismasau.alchemy101.data.local.MealRecap
 import io.github.dismasau.alchemy101.domain.EnergyUnit
 import io.github.dismasau.alchemy101.domain.MealSlot
 import io.github.dismasau.alchemy101.domain.NutritionMath
@@ -84,8 +100,26 @@ fun DiaryScreen(
     val scope = rememberCoroutineScope()
     val date = today.plusDays((pager.currentPage - TODAY_PAGE).toLong())
     var editing by remember { mutableStateOf<DiaryEntryEntity?>(null) }
+    var copyInto by remember { mutableStateOf<Pair<LocalDate, MealSlot>?>(null) }
+    var saving by remember { mutableStateOf<Pair<MealSlot, List<DiaryEntryEntity>>?>(null) }
+    val snackbar = remember { SnackbarHostState() }
+    val notice by viewModel.notice.collectAsStateWithLifecycle()
+
+    LaunchedEffect(notice) {
+        val current = notice ?: return@LaunchedEffect
+        val result = snackbar.showSnackbar(
+            message = current.text,
+            actionLabel = if (current.undoIds.isEmpty()) null else "Undo",
+            // Long enough to reach Undo with a thumb.
+            duration = if (current.undoIds.isEmpty()) SnackbarDuration.Short else SnackbarDuration.Long,
+        )
+        if (result == SnackbarResult.ActionPerformed) viewModel.undo(current.undoIds)
+        // Cleared only afterwards: clearing first would restart this effect and hide the message.
+        viewModel.noticeShown(current)
+    }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             CenterAlignedTopAppBar(
                 title = {
@@ -134,8 +168,34 @@ fun DiaryScreen(
                 onAdd = { slot -> onAdd(pageDate, slot) },
                 onSetGoals = onSetGoals,
                 onEntryClick = { editing = it },
+                onCopyFrom = { slot -> copyInto = pageDate to slot },
+                onSaveAsMeal = { slot, entries -> saving = slot to entries },
             )
         }
+    }
+
+    copyInto?.let { (toDate, toSlot) ->
+        CopyMealDialog(
+            toDate = toDate,
+            toSlot = toSlot,
+            today = today,
+            viewModel = viewModel,
+            onPick = { recap ->
+                viewModel.copyMeal(recap.date, recap.mealSlot, toDate, toSlot)
+                copyInto = null
+            },
+            onDismiss = { copyInto = null },
+        )
+    }
+    saving?.let { (slot, entries) ->
+        SaveMealDialog(
+            suggestion = slot.label,
+            onSave = { name ->
+                viewModel.saveAsMeal(name, entries)
+                saving = null
+            },
+            onDismiss = { saving = null },
+        )
     }
 
     editing?.let { entry ->
@@ -161,6 +221,8 @@ private fun DayPage(
     onAdd: (MealSlot) -> Unit,
     onSetGoals: () -> Unit,
     onEntryClick: (DiaryEntryEntity) -> Unit,
+    onCopyFrom: (MealSlot) -> Unit,
+    onSaveAsMeal: (MealSlot, List<DiaryEntryEntity>) -> Unit,
 ) {
     val flow = remember(date) { viewModel.day(date) }
     val state by flow.collectAsStateWithLifecycle(initialValue = null)
@@ -168,18 +230,35 @@ private fun DayPage(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        // Bottom space keeps the last meal clear of the add button.
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
+        // Bottom space lets the last meal scroll clear of the scan and add buttons.
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 176.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item { SummaryCard(day, onSetGoals) }
+        if (day.meals.values.all { it.isEmpty() }) {
+            item(key = "copy-day") {
+                // The quickest start to a day that looks like the one before.
+                OutlinedButton(
+                    onClick = { viewModel.copyDay(date.minusDays(1), date) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp),
+                ) {
+                    Text("Copy everything from the day before")
+                }
+            }
+        }
         items(MealSlot.entries, key = { it.name }) { slot ->
+            val entries = day.meals[slot].orEmpty()
             MealCard(
                 slot = slot,
-                entries = day.meals[slot].orEmpty(),
+                entries = entries,
                 unit = day.unit,
                 onAdd = { onAdd(slot) },
                 onEntryClick = onEntryClick,
+                onCopyDayBefore = { viewModel.copyMeal(date.minusDays(1), slot, date, slot) },
+                onCopyFrom = { onCopyFrom(slot) },
+                onSaveAsMeal = { onSaveAsMeal(slot, entries) },
             )
         }
     }
@@ -252,8 +331,12 @@ private fun MealCard(
     unit: EnergyUnit,
     onAdd: () -> Unit,
     onEntryClick: (DiaryEntryEntity) -> Unit,
+    onCopyDayBefore: () -> Unit,
+    onCopyFrom: () -> Unit,
+    onSaveAsMeal: () -> Unit,
 ) {
     val total = entries.map { it.nutrients() }.sum()
+    var menu by remember { mutableStateOf(false) }
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
         Column {
             Row(
@@ -269,6 +352,33 @@ private fun MealCard(
                             "${energyText(total.energyKj, unit)} · ${total.protein.whole()} g protein",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                IconButton(onClick = { menu = true }) {
+                    Icon(Icons.Default.MoreVert, contentDescription = "More for ${slot.label}")
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Copy ${slot.label} from the day before") },
+                            onClick = {
+                                menu = false
+                                onCopyDayBefore()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Copy a previous meal") },
+                            onClick = {
+                                menu = false
+                                onCopyFrom()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Save as a meal") },
+                            enabled = entries.isNotEmpty(),
+                            onClick = {
+                                menu = false
+                                onSaveAsMeal()
+                            },
                         )
                     }
                 }
@@ -338,6 +448,90 @@ private fun EntryDialog(
         },
         confirmButton = {
             TextButton(onClick = { quantity?.let(onSave) }, enabled = quantity != null) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** Lists recent meals, newest first; tapping one copies it into the meal being filled. */
+@Composable
+private fun CopyMealDialog(
+    toDate: LocalDate,
+    toSlot: MealSlot,
+    today: LocalDate,
+    viewModel: DiaryViewModel,
+    onPick: (MealRecap) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val meals by produceState<List<MealRecap>?>(initialValue = null, toDate, toSlot) {
+        value = viewModel.recentMeals(toDate, toSlot)
+    }
+    val unit by viewModel.unit.collectAsStateWithLifecycle()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Copy to ${toSlot.label}") },
+        text = {
+            val found = meals
+            when {
+                found == null -> Unit
+                found.isEmpty() -> Text("Nothing has been logged yet.")
+                else -> Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    found.forEachIndexed { index, recap ->
+                        if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onPick(recap) }
+                                .heightIn(min = 64.dp)
+                                .padding(vertical = 8.dp),
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Text(
+                                "${dayTitle(recap.date, today)} · ${recap.mealSlot.label}",
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                recap.names,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                "${energyText(recap.energyKj, unit)} · P ${recap.protein.trimmed()} g",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MacroColors.protein,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun SaveMealDialog(suggestion: String, onSave: (String) -> Unit, onDismiss: () -> Unit) {
+    var name by remember { mutableStateOf(suggestion) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Save as a meal") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Log all of it again later with one tap, from Meals when adding food.")
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Meal name") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(name) }, enabled = name.isNotBlank()) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )

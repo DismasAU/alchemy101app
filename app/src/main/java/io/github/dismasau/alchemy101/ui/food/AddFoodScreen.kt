@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -24,17 +25,24 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -42,7 +50,12 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.dismasau.alchemy101.data.afcd.AfcdFoodEntity
 import io.github.dismasau.alchemy101.data.local.FoodEntity
 import io.github.dismasau.alchemy101.data.off.OffProduct
+import io.github.dismasau.alchemy101.data.local.RecipeSummary
 import io.github.dismasau.alchemy101.data.repo.FoodRepository
+import io.github.dismasau.alchemy101.data.repo.RecipeRepository
+import io.github.dismasau.alchemy101.data.repo.SavedMealRepository
+import io.github.dismasau.alchemy101.data.repo.SavedMealSummary
+import io.github.dismasau.alchemy101.domain.SearchQuery
 import io.github.dismasau.alchemy101.data.repo.SettingsRepository
 import io.github.dismasau.alchemy101.domain.EnergyUnit
 import io.github.dismasau.alchemy101.domain.FoodSource
@@ -64,6 +77,7 @@ import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 import javax.inject.Inject
 
 /** Open Food Facts is only searched when asked, and the answer belongs to one query. */
@@ -82,10 +96,40 @@ data class SearchResults(
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 @HiltViewModel
 class AddFoodViewModel @Inject constructor(
+    savedStateHandle: SavedStateHandle,
     private val foods: FoodRepository,
+    recipeRepository: RecipeRepository,
+    private val savedMeals: SavedMealRepository,
     settings: SettingsRepository,
 ) : ViewModel() {
+    private val date: LocalDate = LocalDate.parse(checkNotNull(savedStateHandle.get<String>("date")))
+    private val slot: MealSlot = MealSlot.valueOf(checkNotNull(savedStateHandle.get<String>("slot")))
+
     val query = MutableStateFlow("")
+
+    /** Recipes and saved meals whose names contain every word typed. Null until loaded. */
+    val recipes: StateFlow<List<RecipeSummary>?> =
+        combine(recipeRepository.observeRecipes(), query) { all, text -> all.filter { matches(it.recipe.name, text) } }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    val meals: StateFlow<List<SavedMealSummary>?> =
+        combine(savedMeals.observeMeals(), query) { all, text -> all.filter { matches(it.meal.name, text) } }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** Set once a saved meal has been logged; the screen then returns to the diary. */
+    private val _mealLogged = MutableStateFlow(false)
+    val mealLogged: StateFlow<Boolean> = _mealLogged
+
+    private fun matches(name: String, text: String): Boolean =
+        SearchQuery.words(text).all { name.contains(it, ignoreCase = true) }
+
+    /** One tap logs everything in the meal to the meal being added to. */
+    fun logMeal(mealId: Long) {
+        viewModelScope.launch {
+            savedMeals.log(mealId, date, slot)
+            _mealLogged.value = true
+        }
+    }
 
     private val mine = query.flatMapLatest { foods.search(it) }
 
@@ -139,13 +183,26 @@ class AddFoodViewModel @Inject constructor(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddFoodScreen(
-    slot: MealSlot,
+    title: String,
+    /** Choosing a food for a recipe or saved meal: foods only, nothing is logged. */
+    pickOnly: Boolean,
     onBack: () -> Unit,
     onPick: (Long) -> Unit,
     onCreate: () -> Unit,
     onScan: () -> Unit,
+    onPickRecipe: (Long) -> Unit,
+    onEditRecipe: (Long) -> Unit,
+    onNewRecipe: () -> Unit,
+    onEditMeal: (Long) -> Unit,
+    onMealLogged: () -> Unit,
     viewModel: AddFoodViewModel = hiltViewModel(),
 ) {
+    var tab by rememberSaveable { mutableIntStateOf(TAB_FOODS) }
+    val recipes by viewModel.recipes.collectAsStateWithLifecycle()
+    val meals by viewModel.meals.collectAsStateWithLifecycle()
+    val mealLogged by viewModel.mealLogged.collectAsStateWithLifecycle()
+    val currentOnMealLogged by rememberUpdatedState(onMealLogged)
+    LaunchedEffect(mealLogged) { if (mealLogged) currentOnMealLogged() }
     val query by viewModel.query.collectAsStateWithLifecycle()
     val results by viewModel.results.collectAsStateWithLifecycle()
     val unit by viewModel.unit.collectAsStateWithLifecycle()
@@ -158,7 +215,7 @@ fun AddFoodScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Add to ${slot.label}") },
+                title = { Text(title) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -174,7 +231,7 @@ fun AddFoodScreen(
         floatingActionButton = {
             // While a search is typed, New food moves to the end of the results instead,
             // so it never covers them above the keyboard.
-            if (query.isBlank()) {
+            if (query.isBlank() && tab == TAB_FOODS) {
                 ExtendedFloatingActionButton(
                     onClick = onCreate,
                     icon = { Icon(Icons.Default.Add, contentDescription = null) },
@@ -192,15 +249,32 @@ fun AddFoodScreen(
             OutlinedTextField(
                 value = query,
                 onValueChange = viewModel::setQuery,
-                placeholder = { Text("Search foods") },
+                placeholder = {
+                    Text(
+                        when (tab) {
+                            TAB_RECIPES -> "Search recipes"
+                            TAB_MEALS -> "Search saved meals"
+                            else -> "Search foods"
+                        },
+                    )
+                },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp),
             )
+            if (!pickOnly) {
+                PrimaryTabRow(selectedTabIndex = tab) {
+                    listOf("Foods", "Recipes", "Meals").forEachIndexed { index, label ->
+                        Tab(selected = tab == index, onClick = { tab = index }, text = { Text(label) })
+                    }
+                }
+            }
             val found = results
             when {
+                tab == TAB_RECIPES -> RecipeList(recipes, query, unit, onPickRecipe, onEditRecipe, onNewRecipe)
+                tab == TAB_MEALS -> MealList(meals, query, unit, viewModel::logMeal, onEditMeal)
                 found == null -> Unit
                 found.mine.isEmpty() && found.afcd.isEmpty() && query.isBlank() -> Text(
                     "Search for a food, or tap New food to add one from its label.",
@@ -319,13 +393,20 @@ private fun per100Text(energyKj: Double, protein: Double, isLiquid: Boolean, uni
     "${energyText(energyKj, unit)} · P ${protein.trimmed()} g per 100 ${weightUnit(isLiquid)}"
 
 @Composable
-private fun FoodRow(name: String, detail: String, onClick: () -> Unit, highlight: Boolean = false) {
+private fun FoodRow(
+    name: String,
+    detail: String,
+    onClick: () -> Unit,
+    highlight: Boolean = false,
+    editLabel: String? = null,
+    onEdit: (() -> Unit)? = null,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
             .heightIn(min = 64.dp)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(start = 16.dp, end = if (onEdit == null) 16.dp else 4.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -343,6 +424,103 @@ private fun FoodRow(name: String, detail: String, onClick: () -> Unit, highlight
                 overflow = TextOverflow.Ellipsis,
             )
         }
+        if (onEdit != null) {
+            IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, contentDescription = editLabel) }
+        }
     }
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+}
+
+private const val TAB_FOODS = 0
+private const val TAB_RECIPES = 1
+private const val TAB_MEALS = 2
+
+@Composable
+private fun RecipeList(
+    recipes: List<RecipeSummary>?,
+    query: String,
+    unit: EnergyUnit,
+    onPick: (Long) -> Unit,
+    onEdit: (Long) -> Unit,
+    onNew: () -> Unit,
+) {
+    if (recipes == null) return
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding(),
+    ) {
+        if (recipes.isEmpty()) {
+            item(key = "empty") {
+                Text(
+                    if (query.isBlank()) {
+                        "No recipes yet. Build one from its ingredients and log it by the serving."
+                    } else {
+                        "No recipe matches \"$query\"."
+                    },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(16.dp),
+                )
+            }
+        }
+        items(recipes, key = { it.recipe.id }) { summary ->
+            val perServing = summary.perServing()
+            FoodRow(
+                name = summary.recipe.name,
+                detail = "${energyText(perServing.energyKj, unit)} · P ${perServing.protein.trimmed()} g per serving · " +
+                    "makes ${summary.recipe.servingsYield.trimmed()}",
+                onClick = { onPick(summary.recipe.id) },
+                editLabel = "Edit recipe",
+                onEdit = { onEdit(summary.recipe.id) },
+            )
+        }
+        item(key = "new-recipe") {
+            FoodRow(
+                name = "New recipe",
+                detail = "Add ingredients and how many servings it makes.",
+                onClick = onNew,
+                highlight = true,
+            )
+        }
+    }
+}
+
+@Composable
+private fun MealList(
+    meals: List<SavedMealSummary>?,
+    query: String,
+    unit: EnergyUnit,
+    onLog: (Long) -> Unit,
+    onEdit: (Long) -> Unit,
+) {
+    if (meals == null) return
+    if (meals.isEmpty()) {
+        Text(
+            if (query.isBlank()) {
+                "No saved meals yet. In the diary, open the menu on a meal and choose Save as a meal. " +
+                    "After that, one tap here logs the whole thing."
+            } else {
+                "No saved meal matches \"$query\"."
+            },
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(16.dp),
+        )
+        return
+    }
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding(),
+    ) {
+        items(meals, key = { it.meal.id }) { summary ->
+            val count = if (summary.itemCount == 1) "1 item" else "${summary.itemCount} items"
+            FoodRow(
+                name = summary.meal.name,
+                detail = "$count · ${energyText(summary.total.energyKj, unit)} · P ${summary.total.protein.trimmed()} g · tap to log",
+                onClick = { onLog(summary.meal.id) },
+                editLabel = "Edit meal",
+                onEdit = { onEdit(summary.meal.id) },
+            )
+        }
+    }
 }

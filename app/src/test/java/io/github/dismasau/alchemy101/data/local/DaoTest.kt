@@ -158,7 +158,7 @@ class DaoTest {
 
     @Test
     fun `logging snapshots nutrients and editing quantity rescales them`() = runTest {
-        val repo = DiaryRepository(diary, foods)
+        val repo = DiaryRepository(diary, foods, db.recipeDao())
         val foodId = foods.insertWithServings(
             food("Bread"),
             listOf(ServingEntity(foodId = 0, label = "1 slice", grams = 40.0)),
@@ -185,7 +185,7 @@ class DaoTest {
 
     @Test
     fun `weighed entries use grams directly`() = runTest {
-        val repo = DiaryRepository(diary, foods)
+        val repo = DiaryRepository(diary, foods, db.recipeDao())
         val foodId = foods.insert(food("Rice"))
         val entryId = repo.logFood(day, MealSlot.DINNER, foods.getById(foodId)!!, serving = null, quantity = 250.0)
         val logged = diary.getById(entryId)!!

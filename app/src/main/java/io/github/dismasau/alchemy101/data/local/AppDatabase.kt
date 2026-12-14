@@ -33,6 +33,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun foodDao(): FoodDao
     abstract fun diaryDao(): DiaryDao
     abstract fun goalDao(): GoalDao
+    abstract fun recipeDao(): RecipeDao
+    abstract fun savedMealDao(): SavedMealDao
 
     companion object {
         const val NAME = "alchemy.db"

@@ -16,6 +16,8 @@ import io.github.dismasau.alchemy101.data.local.AppDatabase
 import io.github.dismasau.alchemy101.data.local.DiaryDao
 import io.github.dismasau.alchemy101.data.local.FoodDao
 import io.github.dismasau.alchemy101.data.local.GoalDao
+import io.github.dismasau.alchemy101.data.local.RecipeDao
+import io.github.dismasau.alchemy101.data.local.SavedMealDao
 import javax.inject.Singleton
 
 private val Context.settingsDataStore by preferencesDataStore(name = "settings")
@@ -50,6 +52,12 @@ object AppModule {
 
     @Provides
     fun goalDao(db: AppDatabase): GoalDao = db.goalDao()
+
+    @Provides
+    fun recipeDao(db: AppDatabase): RecipeDao = db.recipeDao()
+
+    @Provides
+    fun savedMealDao(db: AppDatabase): SavedMealDao = db.savedMealDao()
 
     @Provides
     @Singleton

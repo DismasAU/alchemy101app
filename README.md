@@ -13,9 +13,10 @@ Built in slices. Done so far:
 1. Project setup, Room database, daily diary with manual food add, goals, kJ/Calorie toggle.
 2. Food search across my foods and the bundled Australian Food Composition Database.
 3. Barcode scanning, Open Food Facts lookups and search, and the add-from-label form.
+4. Recipes, saved meals, and copying a previous day or meal.
 
-Still to come: recipes and saved meals, weight log and chart, steps, CSV export and
-backup/restore, and an optional USDA online fallback.
+Still to come: weight log and chart, steps, CSV export and backup/restore, and an optional
+USDA online fallback.
 
 ## Requirements
 
@@ -94,7 +95,7 @@ app/src/main/java/io/github/dismasau/alchemy101/
   data/off/      Open Food Facts client and the mapping from its JSON.
   data/repo/     Repositories used by the view models.
   di/            Hilt modules.
-  ui/            One package per feature: diary, food, scan, goals, more.
+  ui/            One package per feature: diary, food, scan, recipe, meal, goals, more.
 app/schemas/     Exported Room schemas, one JSON file per database version.
 app/src/main/assets/afcd.db   Bundled AFCD foods, built by tools/afcd/convert_afcd.py.
 tools/afcd/      The AFCD conversion script.
@@ -112,6 +113,8 @@ scanning. Minimum Android 8.0 (API 26).
 - Each diary entry stores a snapshot of its name, weight and nutrients. Editing or
   removing a food later never changes past days.
 - Goals apply from the day they are saved. Earlier days keep the goals they had.
+- Recipes and saved meals are the opposite of the diary: they hold links to foods, not
+  snapshots, so their totals always use each food's current values.
 
 ## Database migrations
 
@@ -141,6 +144,25 @@ asked for, by tapping **Search Open Food Facts** at the end of the results:
 
 3. **Open Food Facts**: packaged products, Australian ones first, then worldwide if none
    match. Picking one saves it to my foods.
+
+## Recipes, saved meals and copying
+
+The add-food screen has three tabs: **Foods**, **Recipes** and **Meals**.
+
+- **Recipes** are built from ingredients, each an amount of one of my foods. The editor
+  shows whole-recipe and per-serving totals as ingredients are added. A recipe is logged by
+  the serving, or by grams too when its optional cooked weight has been entered. Deleting a
+  recipe archives it, so diary entries and saved meals that use it keep working.
+- **Saved meals** are named combinations of foods and recipes. Create one from the diary:
+  the menu on a meal has **Save as a meal**. Tapping a saved meal logs everything in it at
+  once. The pencil opens it to rename it, change amounts, add foods or delete it.
+- **Copying**: the menu on each diary meal copies the same meal from the day before, or
+  any recent meal from a list. An empty day offers to copy the whole day before. Every copy
+  can be undone from the message that follows it.
+
+Copies and saved meals are worked out again from the food or recipe as it is at that
+moment, so a correction made since then carries through. If the food, recipe or serving is
+gone, a copy falls back to the old entry's own numbers or weight.
 
 ## Barcode scanning
 
