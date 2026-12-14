@@ -10,6 +10,8 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import io.github.dismasau.alchemy101.data.afcd.AfcdDao
+import io.github.dismasau.alchemy101.data.afcd.AfcdDatabase
 import io.github.dismasau.alchemy101.data.local.AppDatabase
 import io.github.dismasau.alchemy101.data.local.DiaryDao
 import io.github.dismasau.alchemy101.data.local.FoodDao
@@ -27,6 +29,18 @@ object AppModule {
         Room.databaseBuilder(context, AppDatabase::class.java, AppDatabase.NAME)
             .addMigrations(*AppDatabase.MIGRATIONS)
             .build()
+
+    /** Copied from the bundled asset on first use, and again whenever its version rises. */
+    @Provides
+    @Singleton
+    fun afcdDatabase(@ApplicationContext context: Context): AfcdDatabase =
+        Room.databaseBuilder(context, AfcdDatabase::class.java, AfcdDatabase.NAME)
+            .createFromAsset(AfcdDatabase.ASSET)
+            .fallbackToDestructiveMigration(dropAllTables = true)
+            .build()
+
+    @Provides
+    fun afcdDao(db: AfcdDatabase): AfcdDao = db.afcdDao()
 
     @Provides
     fun foodDao(db: AppDatabase): FoodDao = db.foodDao()

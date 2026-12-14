@@ -12,3 +12,6 @@ captures/
 *.keystore
 keystore.properties
 .claude/settings.local.json
+
+# AFCD source spreadsheets are downloaded by tools/afcd/convert_afcd.py
+tools/afcd/source/

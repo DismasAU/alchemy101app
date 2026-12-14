@@ -32,6 +32,7 @@ import io.github.dismasau.alchemy101.ui.food.AddFoodScreen
 import io.github.dismasau.alchemy101.ui.food.FoodEditScreen
 import io.github.dismasau.alchemy101.ui.food.LogFoodScreen
 import io.github.dismasau.alchemy101.ui.goals.GoalsScreen
+import io.github.dismasau.alchemy101.ui.more.AboutScreen
 import io.github.dismasau.alchemy101.ui.more.MoreScreen
 import java.time.LocalDate
 
@@ -39,6 +40,7 @@ object Routes {
     const val DIARY = "diary"
     const val MORE = "more"
     const val GOALS = "goals"
+    const val ABOUT = "about"
     const val ADD = "add/{date}/{slot}"
     const val LOG = "log/{foodId}/{date}/{slot}"
     const val FOOD_EDIT = "foodEdit/{date}/{slot}?foodId={foodId}"
@@ -87,10 +89,16 @@ fun AlchemyNav() {
                     )
                 }
                 composable(Routes.MORE) {
-                    MoreScreen(onGoals = { nav.navigate(Routes.GOALS) })
+                    MoreScreen(
+                        onGoals = { nav.navigate(Routes.GOALS) },
+                        onAbout = { nav.navigate(Routes.ABOUT) },
+                    )
                 }
                 composable(Routes.GOALS) {
                     GoalsScreen(onBack = { nav.popBackStack() })
+                }
+                composable(Routes.ABOUT) {
+                    AboutScreen(onBack = { nav.popBackStack() })
                 }
                 composable(Routes.ADD, arguments = mealArgs) { entry ->
                     val date = LocalDate.parse(entry.arguments!!.getString("date"))

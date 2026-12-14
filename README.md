@@ -11,10 +11,10 @@ It is sideloaded as an APK and is not on the Play Store.
 Built in slices. Done so far:
 
 1. Project setup, Room database, daily diary with manual food add, goals, kJ/Calorie toggle.
+2. Food search across my foods and the bundled Australian Food Composition Database.
 
-Still to come: food search with the bundled Australian database (AFCD), barcode scanning
-with Open Food Facts, recipes and saved meals, weight log and chart, steps, CSV export and
-backup/restore, and an optional USDA online fallback.
+Still to come: barcode scanning with Open Food Facts, recipes and saved meals, weight log
+and chart, steps, CSV export and backup/restore, and an optional USDA online fallback.
 
 ## Requirements
 
@@ -88,11 +88,14 @@ cannot be installed.
 ```
 app/src/main/java/io/github/dismasau/alchemy101/
   domain/        Pure Kotlin: nutrition maths, enums. No Android imports.
-  data/local/    Room entities, DAOs and the database.
+  data/local/    Room entities, DAOs and the database holding the user's data.
+  data/afcd/     The bundled, read-only AFCD database.
   data/repo/     Repositories used by the view models.
   di/            Hilt modules.
   ui/            One package per feature: diary, food, goals, more.
-app/schemas/     Exported Room schema, one JSON file per database version.
+app/schemas/     Exported Room schemas, one JSON file per database version.
+app/src/main/assets/afcd.db   Bundled AFCD foods, built by tools/afcd/convert_afcd.py.
+tools/afcd/      The AFCD conversion script.
 app/src/test/    Unit tests, including Room DAO tests run on the JVM with Robolectric.
 ```
 
@@ -119,11 +122,61 @@ The database must never be wiped by an update. When an entity changes:
 Destructive fallback is not enabled, so a missing migration crashes on launch rather than
 deleting data.
 
+## Food search
+
+Typing in the search box looks in two places, in this order:
+
+1. **My foods**: foods I created or checked first, then foods used before, latest first.
+2. **Australian food database**: generic foods from AFCD, bundled with the app.
+
+Every word typed must match the start of a word in the name, in any order, so
+`chick brea` finds "Chicken, breast, lean flesh, raw". Picking an AFCD food copies it into
+my foods, where it can be edited and given servings.
+
+## Converting and bundling AFCD
+
+Generic Australian foods ship inside the APK as `app/src/main/assets/afcd.db`, a
+read-only SQLite database kept separate from the user's data. The file is committed, so a
+normal build needs no extra steps. To rebuild it:
+
+```
+pip install openpyxl
+python tools/afcd/convert_afcd.py
+```
+
+The script downloads the AFCD "Nutrient profiles" Excel file to `tools/afcd/source/`
+(git-ignored) if it is not already there, then writes the asset. Use `--source <file>` or
+`--url <link>` for a different file. What it does:
+
+- Takes energy (including dietary fibre, as labels do), protein, available carbohydrate
+  including sugar alcohols, total fat, fibre, total sugars and sodium.
+- Uses the per-100 ml values for foods on AFCD's "Liquids only" sheet and marks them as
+  liquids; everything else is per 100 g.
+- Creates the tables from Room's exported schema in `app/schemas/`, so the asset always
+  matches the `AfcdDatabase` entities. `AfcdAssetTest` opens the asset through Room and
+  fails if they drift apart.
+
+For a new AFCD release:
+
+1. Raise `version` and `RELEASE` in `AfcdDatabase`.
+2. `./gradlew :app:kspDebugKotlin` to export the new schema.
+3. Run the script with the new file, then run the tests.
+
+On the phone, the old copy is replaced automatically when the version rises. Foods
+already copied into my foods are not changed.
+
 ## Data sources and attribution
 
-None are bundled yet. As each is added, its licence and attribution will be recorded here
-and on the in-app About screen:
+- **Australian Food Composition Database, Release 3** (bundled). Food Standards Australia
+  New Zealand, [foodstandards.gov.au](https://www.foodstandards.gov.au/science-data/food-nutrient-databases/afcd).
+  FSANZ's Release 3 documentation is reported to license it under Creative Commons
+  Attribution 3.0 Australia, while an older FSANZ licence page names an
+  Attribution-ShareAlike licence; confirm the terms in the "About the Australian Food
+  Composition Database" PDF before distributing the app beyond personal use. The data was
+  converted as described above. FSANZ does not endorse this app. The same attribution is
+  shown on the in-app About screen.
+
+Still to be added, with their attributions:
 
 - Open Food Facts (barcode lookups), Open Database Licence
-- FSANZ Australian Food Composition Database (generic Australian foods)
 - USDA FoodData Central (optional online fallback)

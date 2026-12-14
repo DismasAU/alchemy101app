@@ -6,6 +6,7 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
 import androidx.room.Upsert
+import io.github.dismasau.alchemy101.domain.FoodSource
 import kotlinx.coroutines.flow.Flow
 import java.time.LocalDate
 
@@ -26,20 +27,37 @@ interface FoodDao {
     @Query("SELECT * FROM foods WHERE barcode = :barcode AND archived = 0 LIMIT 1")
     suspend fun getByBarcode(barcode: String): FoodEntity?
 
-    /** My own and verified foods first, then most recently used. */
+    /**
+     * Full-text search of my foods: my own and verified foods first, then most recently
+     * used. [match] comes from SearchQuery.toMatch.
+     */
     @Query(
         """
-        SELECT * FROM foods
-        WHERE archived = 0
-          AND (:query = '' OR name LIKE '%' || :query || '%' OR brand LIKE '%' || :query || '%')
-        ORDER BY (verified = 1 OR source = 'CUSTOM') DESC,
-                 lastUsedAt IS NULL,
-                 lastUsedAt DESC,
-                 name COLLATE NOCASE
+        SELECT f.* FROM foods f
+        JOIN foods_fts ON foods_fts.rowid = f.id
+        WHERE foods_fts MATCH :match AND f.archived = 0
+        ORDER BY (f.verified = 1 OR f.source = 'CUSTOM') DESC,
+                 f.lastUsedAt IS NULL,
+                 f.lastUsedAt DESC,
+                 f.name COLLATE NOCASE
         LIMIT :limit
         """,
     )
-    fun search(query: String, limit: Int = 100): Flow<List<FoodEntity>>
+    fun search(match: String, limit: Int = 100): Flow<List<FoodEntity>>
+
+    /** Shown before anything is typed: foods I have logged or created, latest first. */
+    @Query(
+        """
+        SELECT * FROM foods
+        WHERE archived = 0 AND (lastUsedAt IS NOT NULL OR source = 'CUSTOM')
+        ORDER BY lastUsedAt IS NULL, lastUsedAt DESC, name COLLATE NOCASE
+        LIMIT :limit
+        """,
+    )
+    fun recent(limit: Int = 100): Flow<List<FoodEntity>>
+
+    @Query("SELECT * FROM foods WHERE source = :source AND sourceRef = :sourceRef LIMIT 1")
+    suspend fun getBySourceRef(source: FoodSource, sourceRef: String): FoodEntity?
 
     @Query("UPDATE foods SET lastUsedAt = :at WHERE id = :id")
     suspend fun touch(id: Long, at: Long)

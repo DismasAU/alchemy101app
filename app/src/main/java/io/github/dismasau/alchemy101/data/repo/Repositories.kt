@@ -4,6 +4,8 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import io.github.dismasau.alchemy101.data.afcd.AfcdDao
+import io.github.dismasau.alchemy101.data.afcd.AfcdFoodEntity
 import io.github.dismasau.alchemy101.data.local.DiaryDao
 import io.github.dismasau.alchemy101.data.local.DiaryEntryEntity
 import io.github.dismasau.alchemy101.data.local.FoodDao
@@ -12,8 +14,10 @@ import io.github.dismasau.alchemy101.data.local.GoalDao
 import io.github.dismasau.alchemy101.data.local.GoalEntity
 import io.github.dismasau.alchemy101.data.local.ServingEntity
 import io.github.dismasau.alchemy101.domain.EnergyUnit
+import io.github.dismasau.alchemy101.domain.FoodSource
 import io.github.dismasau.alchemy101.domain.MealSlot
 import io.github.dismasau.alchemy101.domain.NutritionMath
+import io.github.dismasau.alchemy101.domain.SearchQuery
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
@@ -22,8 +26,44 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class FoodRepository @Inject constructor(private val foodDao: FoodDao) {
-    fun search(query: String): Flow<List<FoodEntity>> = foodDao.search(query.trim())
+class FoodRepository @Inject constructor(
+    private val foodDao: FoodDao,
+    private val afcdDao: AfcdDao,
+) {
+    /** My foods matching [query], or my recent foods when it is blank. */
+    fun search(query: String): Flow<List<FoodEntity>> =
+        SearchQuery.toMatch(query)?.let { foodDao.search(it) } ?: foodDao.recent()
+
+    /** Generic Australian foods from the bundled AFCD database. */
+    suspend fun searchAfcd(query: String): List<AfcdFoodEntity> {
+        val match = SearchQuery.toMatch(query) ?: return emptyList()
+        return afcdDao.search(match, SearchQuery.words(query).first())
+    }
+
+    /**
+     * Copies an AFCD food into my foods the first time it is picked, and returns its id
+     * there. Later picks reuse the same row.
+     */
+    suspend fun importAfcd(publicFoodKey: String, now: Long = System.currentTimeMillis()): Long? {
+        foodDao.getBySourceRef(FoodSource.AFCD, publicFoodKey)?.let { return it.id }
+        val afcd = afcdDao.get(publicFoodKey) ?: return null
+        return foodDao.insert(
+            FoodEntity(
+                name = afcd.name,
+                source = FoodSource.AFCD,
+                sourceRef = afcd.publicFoodKey,
+                isLiquid = afcd.isLiquid,
+                energyKj = afcd.energyKj,
+                protein = afcd.protein,
+                carbs = afcd.carbs,
+                fat = afcd.fat,
+                fibre = afcd.fibre,
+                sugar = afcd.sugar,
+                sodiumMg = afcd.sodiumMg,
+                createdAt = now,
+            ),
+        )
+    }
 
     fun observeFood(id: Long): Flow<FoodEntity?> = foodDao.observeById(id)
 

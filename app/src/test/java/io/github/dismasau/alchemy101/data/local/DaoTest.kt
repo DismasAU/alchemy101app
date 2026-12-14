@@ -100,9 +100,23 @@ class DaoTest {
 
         assertEquals(
             listOf("Milk mine", "Milk verified", "Milk cached"),
-            foods.search("milk").first().map { it.name },
+            foods.search("milk*").first().map { it.name },
         )
-        assertEquals(4, foods.search("").first().size)
+        // Words match as prefixes, in any order.
+        assertEquals(listOf("Milk verified"), foods.search("ver* mil*").first().map { it.name })
+    }
+
+    @Test
+    fun `recent list shows foods I created or logged, latest first`() = runTest {
+        foods.insert(food("Copied, never logged", source = FoodSource.AFCD))
+        foods.insert(food("Logged earlier", source = FoodSource.AFCD, lastUsedAt = 100))
+        foods.insert(food("Logged later", source = FoodSource.OFF, lastUsedAt = 200))
+        foods.insert(food("Created, not logged"))
+
+        assertEquals(
+            listOf("Logged later", "Logged earlier", "Created, not logged"),
+            foods.recent().first().map { it.name },
+        )
     }
 
     @Test

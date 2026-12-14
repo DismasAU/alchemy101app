@@ -2,6 +2,7 @@ package io.github.dismasau.alchemy101.ui.food
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -25,6 +27,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,37 +38,64 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import io.github.dismasau.alchemy101.data.afcd.AfcdFoodEntity
 import io.github.dismasau.alchemy101.data.local.FoodEntity
 import io.github.dismasau.alchemy101.data.repo.FoodRepository
 import io.github.dismasau.alchemy101.data.repo.SettingsRepository
 import io.github.dismasau.alchemy101.domain.EnergyUnit
+import io.github.dismasau.alchemy101.domain.FoodSource
 import io.github.dismasau.alchemy101.domain.MealSlot
 import io.github.dismasau.alchemy101.ui.common.energyText
 import io.github.dismasau.alchemy101.ui.common.trimmed
 import io.github.dismasau.alchemy101.ui.common.weightUnit
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-@OptIn(ExperimentalCoroutinesApi::class)
+data class SearchResults(
+    val mine: List<FoodEntity>,
+    val afcd: List<AfcdFoodEntity>,
+)
+
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 @HiltViewModel
 class AddFoodViewModel @Inject constructor(
-    foods: FoodRepository,
+    private val foods: FoodRepository,
     settings: SettingsRepository,
 ) : ViewModel() {
     val query = MutableStateFlow("")
 
-    /** Null until the first result arrives, so the empty state does not flash. */
-    val results: StateFlow<List<FoodEntity>?> = query
-        .flatMapLatest { foods.search(it) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    private val mine = query.flatMapLatest { foods.search(it) }
+
+    // A short pause keeps the bundled database from being queried on every keystroke.
+    private val afcd = query.debounce(150).mapLatest { foods.searchAfcd(it) }.onStart { emit(emptyList()) }
+
+    /**
+     * My foods first, then generic Australian foods I have not already copied across.
+     * Null until the first result arrives, so the empty state does not flash.
+     */
+    val results: StateFlow<SearchResults?> = combine(mine, afcd) { mine, afcd ->
+        val copied = mine.filter { it.source == FoodSource.AFCD }.mapNotNull { it.sourceRef }.toSet()
+        SearchResults(mine, afcd.filterNot { it.publicFoodKey in copied })
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     val unit: StateFlow<EnergyUnit> =
         settings.energyUnit.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), EnergyUnit.KCAL)
+
+    /** Copies the picked AFCD food into my foods, then hands back its id to log it. */
+    fun pickAfcd(food: AfcdFoodEntity, onReady: (Long) -> Unit) {
+        viewModelScope.launch { foods.importAfcd(food.publicFoodKey)?.let(onReady) }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -80,6 +110,10 @@ fun AddFoodScreen(
     val query by viewModel.query.collectAsStateWithLifecycle()
     val results by viewModel.results.collectAsStateWithLifecycle()
     val unit by viewModel.unit.collectAsStateWithLifecycle()
+    val listState = rememberLazyListState()
+
+    // New results start from the top; otherwise the list stays anchored to an old row.
+    LaunchedEffect(results) { listState.scrollToItem(0) }
 
     Scaffold(
         topBar = {
@@ -93,12 +127,16 @@ fun AddFoodScreen(
             )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = onCreate,
-                icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                text = { Text("New food") },
-                modifier = Modifier.imePadding(),
-            )
+            // While a search is typed, New food moves to the end of the results instead,
+            // so it never covers them above the keyboard.
+            if (query.isBlank()) {
+                ExtendedFloatingActionButton(
+                    onClick = onCreate,
+                    icon = { Icon(Icons.Default.Add, contentDescription = null) },
+                    text = { Text("New food") },
+                    modifier = Modifier.imePadding(),
+                )
+            }
         },
     ) { padding ->
         Column(
@@ -109,29 +147,69 @@ fun AddFoodScreen(
             OutlinedTextField(
                 value = query,
                 onValueChange = { viewModel.query.value = it },
-                placeholder = { Text("Search my foods") },
+                placeholder = { Text("Search foods") },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp),
             )
-            val foods = results
+            val found = results
             when {
-                foods == null -> Unit
-                foods.isEmpty() -> Text(
-                    if (query.isBlank()) {
-                        "No foods yet. Tap New food to add one from its label."
-                    } else {
-                        "Nothing matches \"$query\". Tap New food to add it."
-                    },
+                found == null -> Unit
+                found.mine.isEmpty() && found.afcd.isEmpty() && query.isBlank() -> Text(
+                    "Search for a food, or tap New food to add one from its label.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(16.dp),
                 )
-                else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    items(foods, key = { it.id }) { food ->
-                        FoodRow(food, unit, onClick = { onPick(food.id) })
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                else -> LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .imePadding(),
+                    // Keeps the last rows clear of the New food button.
+                    contentPadding = PaddingValues(bottom = 88.dp),
+                ) {
+                    items(found.mine, key = { "mine-${it.id}" }) { food ->
+                        FoodRow(
+                            name = food.name,
+                            detail = listOfNotNull(
+                                food.brand?.takeIf { it.isNotBlank() },
+                                per100Text(food.energyKj, food.protein, food.isLiquid, unit),
+                            ).joinToString(" · "),
+                            onClick = { onPick(food.id) },
+                        )
+                    }
+                    if (found.afcd.isNotEmpty()) {
+                        item(key = "afcd-header") {
+                            Text(
+                                "Australian food database",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 4.dp),
+                            )
+                        }
+                        items(found.afcd, key = { "afcd-${it.publicFoodKey}" }) { food ->
+                            FoodRow(
+                                name = food.name,
+                                detail = per100Text(food.energyKj, food.protein, food.isLiquid, unit),
+                                onClick = { viewModel.pickAfcd(food, onPick) },
+                            )
+                        }
+                    }
+                    if (query.isNotBlank()) {
+                        item(key = "new-food") {
+                            FoodRow(
+                                name = "New food",
+                                detail = if (found.mine.isEmpty() && found.afcd.isEmpty()) {
+                                    "Nothing matches \"$query\". Add it from its label."
+                                } else {
+                                    "Not listed? Add it from its label."
+                                },
+                                onClick = onCreate,
+                                highlight = true,
+                            )
+                        }
                     }
                 }
             }
@@ -139,8 +217,11 @@ fun AddFoodScreen(
     }
 }
 
+private fun per100Text(energyKj: Double, protein: Double, isLiquid: Boolean, unit: EnergyUnit) =
+    "${energyText(energyKj, unit)} · P ${protein.trimmed()} g per 100 ${weightUnit(isLiquid)}"
+
 @Composable
-private fun FoodRow(food: FoodEntity, unit: EnergyUnit, onClick: () -> Unit) {
+private fun FoodRow(name: String, detail: String, onClick: () -> Unit, highlight: Boolean = false) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -150,12 +231,14 @@ private fun FoodRow(food: FoodEntity, unit: EnergyUnit, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(food.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                listOfNotNull(
-                    food.brand?.takeIf { it.isNotBlank() },
-                    "${energyText(food.energyKj, unit)} · P ${food.protein.trimmed()} g per 100 ${weightUnit(food.isLiquid)}",
-                ).joinToString(" · "),
+                name,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                color = if (highlight) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                detail,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -163,4 +246,5 @@ private fun FoodRow(food: FoodEntity, unit: EnergyUnit, onClick: () -> Unit) {
             )
         }
     }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 }

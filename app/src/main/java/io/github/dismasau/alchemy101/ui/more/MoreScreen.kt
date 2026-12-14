@@ -46,7 +46,7 @@ class MoreViewModel @Inject constructor(private val settings: SettingsRepository
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MoreScreen(onGoals: () -> Unit, viewModel: MoreViewModel = hiltViewModel()) {
+fun MoreScreen(onGoals: () -> Unit, onAbout: () -> Unit, viewModel: MoreViewModel = hiltViewModel()) {
     val unit by viewModel.unit.collectAsStateWithLifecycle()
 
     Scaffold(topBar = { TopAppBar(title = { Text("More") }) }) { padding ->
@@ -77,11 +77,13 @@ fun MoreScreen(onGoals: () -> Unit, viewModel: MoreViewModel = hiltViewModel()) 
                 },
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Text(
-                "Alchemy 101 · version ${BuildConfig.VERSION_NAME}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(16.dp),
+            ListItem(
+                headlineContent = { Text("About") },
+                supportingContent = { Text("Version ${BuildConfig.VERSION_NAME} · data sources") },
+                trailingContent = {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                },
+                modifier = Modifier.clickable(onClick = onAbout),
             )
         }
     }
