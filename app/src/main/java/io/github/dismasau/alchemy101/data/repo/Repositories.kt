@@ -1,0 +1,139 @@
+package io.github.dismasau.alchemy101.data.repo
+
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import io.github.dismasau.alchemy101.data.local.DiaryDao
+import io.github.dismasau.alchemy101.data.local.DiaryEntryEntity
+import io.github.dismasau.alchemy101.data.local.FoodDao
+import io.github.dismasau.alchemy101.data.local.FoodEntity
+import io.github.dismasau.alchemy101.data.local.GoalDao
+import io.github.dismasau.alchemy101.data.local.GoalEntity
+import io.github.dismasau.alchemy101.data.local.ServingEntity
+import io.github.dismasau.alchemy101.domain.EnergyUnit
+import io.github.dismasau.alchemy101.domain.MealSlot
+import io.github.dismasau.alchemy101.domain.NutritionMath
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import java.time.LocalDate
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class FoodRepository @Inject constructor(private val foodDao: FoodDao) {
+    fun search(query: String): Flow<List<FoodEntity>> = foodDao.search(query.trim())
+
+    fun observeFood(id: Long): Flow<FoodEntity?> = foodDao.observeById(id)
+
+    fun observeServings(foodId: Long): Flow<List<ServingEntity>> = foodDao.observeServings(foodId)
+
+    suspend fun food(id: Long): FoodEntity? = foodDao.getById(id)
+
+    suspend fun servings(foodId: Long): List<ServingEntity> = foodDao.servingsFor(foodId)
+
+    suspend fun create(food: FoodEntity, servings: List<ServingEntity>): Long =
+        foodDao.insertWithServings(food, servings)
+
+    suspend fun update(food: FoodEntity) = foodDao.update(food)
+
+    suspend fun addServing(foodId: Long, label: String, grams: Double): Long =
+        foodDao.insertServing(ServingEntity(foodId = foodId, label = label, grams = grams))
+
+    suspend fun deleteServing(id: Long) = foodDao.deleteServing(id)
+}
+
+@Singleton
+class DiaryRepository @Inject constructor(
+    private val diaryDao: DiaryDao,
+    private val foodDao: FoodDao,
+) {
+    fun observeDay(date: LocalDate): Flow<List<DiaryEntryEntity>> = diaryDao.observeDay(date)
+
+    /**
+     * Logs [quantity] of [serving], or [quantity] grams/ml when [serving] is null,
+     * snapshotting the nutrients at this moment.
+     */
+    suspend fun logFood(
+        date: LocalDate,
+        slot: MealSlot,
+        food: FoodEntity,
+        serving: ServingEntity?,
+        quantity: Double,
+        now: Long = System.currentTimeMillis(),
+    ): Long {
+        val grams = NutritionMath.servingGrams(serving?.grams ?: 1.0, quantity)
+        val nutrients = NutritionMath.forGrams(food.per100(), grams)
+        val id = diaryDao.insert(
+            DiaryEntryEntity(
+                date = date,
+                mealSlot = slot,
+                foodId = food.id,
+                servingId = serving?.id,
+                quantity = quantity,
+                grams = grams,
+                nameSnapshot = listOfNotNull(food.name, food.brand?.takeIf { it.isNotBlank() })
+                    .joinToString(", "),
+                servingLabel = serving?.label,
+                isLiquid = food.isLiquid,
+                energyKj = nutrients.energyKj,
+                protein = nutrients.protein,
+                carbs = nutrients.carbs,
+                fat = nutrients.fat,
+                loggedAt = now,
+            ),
+        )
+        foodDao.touch(food.id, now)
+        return id
+    }
+
+    /** Changes an entry's quantity by rescaling its snapshot. */
+    suspend fun updateQuantity(entry: DiaryEntryEntity, newQuantity: Double) {
+        val scaled = NutritionMath.rescale(entry.nutrients(), entry.quantity, newQuantity)
+        diaryDao.update(
+            entry.copy(
+                quantity = newQuantity,
+                grams = entry.grams?.let { it * newQuantity / entry.quantity },
+                energyKj = scaled.energyKj,
+                protein = scaled.protein,
+                carbs = scaled.carbs,
+                fat = scaled.fat,
+            ),
+        )
+    }
+
+    suspend fun delete(id: Long) = diaryDao.delete(id)
+}
+
+@Singleton
+class GoalRepository @Inject constructor(private val goalDao: GoalDao) {
+    /**
+     * The goal for [date]. Days before the first goal was set use that first goal, so
+     * back-filled days still show targets.
+     */
+    fun observeFor(date: LocalDate): Flow<GoalEntity?> =
+        combine(goalDao.observeEffective(date), goalDao.observeEarliest()) { effective, earliest ->
+            effective ?: earliest
+        }
+
+    suspend fun latest(): GoalEntity? = goalDao.latest()
+
+    suspend fun save(goal: GoalEntity) = goalDao.upsert(goal)
+}
+
+@Singleton
+class SettingsRepository @Inject constructor(private val dataStore: DataStore<Preferences>) {
+    /** Calories by default; Australian labels use kJ, so the toggle is one tap away. */
+    val energyUnit: Flow<EnergyUnit> = dataStore.data.map { prefs ->
+        prefs[ENERGY_UNIT]?.let { runCatching { EnergyUnit.valueOf(it) }.getOrNull() } ?: EnergyUnit.KCAL
+    }
+
+    suspend fun setEnergyUnit(unit: EnergyUnit) {
+        dataStore.edit { it[ENERGY_UNIT] = unit.name }
+    }
+
+    private companion object {
+        val ENERGY_UNIT = stringPreferencesKey("energy_unit")
+    }
+}
