@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.SavedStateHandle
@@ -41,6 +42,7 @@ import io.github.dismasau.alchemy101.data.local.FoodEntity
 import io.github.dismasau.alchemy101.data.local.ServingEntity
 import io.github.dismasau.alchemy101.data.repo.FoodRepository
 import io.github.dismasau.alchemy101.data.repo.SettingsRepository
+import io.github.dismasau.alchemy101.domain.Barcode
 import io.github.dismasau.alchemy101.domain.EnergyUnit
 import io.github.dismasau.alchemy101.domain.FoodSource
 import io.github.dismasau.alchemy101.ui.Routes
@@ -62,6 +64,7 @@ import javax.inject.Inject
 data class FoodForm(
     val name: String = "",
     val brand: String = "",
+    val barcode: String = "",
     val isLiquid: Boolean = false,
     val energy: String = "",
     val energyUnit: EnergyUnit = EnergyUnit.KJ,
@@ -88,7 +91,7 @@ data class FoodForm(
 
 @HiltViewModel
 class FoodEditViewModel @Inject constructor(
-    savedStateHandle: SavedStateHandle,
+    private val savedStateHandle: SavedStateHandle,
     private val foods: FoodRepository,
     private val settings: SettingsRepository,
 ) : ViewModel() {
@@ -111,11 +114,19 @@ class FoodEditViewModel @Inject constructor(
             val food = if (isNew) null else foods.food(foodId)
             original = food
             _form.value = if (food == null) {
-                FoodForm(energyUnit = unit)
+                // After a scan that found nothing, the barcode (and any name Open Food
+                // Facts had) arrives with the route.
+                FoodForm(
+                    name = savedStateHandle.get<String>("name").orEmpty(),
+                    brand = savedStateHandle.get<String>("brand").orEmpty(),
+                    barcode = savedStateHandle.get<String>("barcode").orEmpty(),
+                    energyUnit = unit,
+                )
             } else {
                 FoodForm(
                     name = food.name,
                     brand = food.brand.orEmpty(),
+                    barcode = food.barcode.orEmpty(),
                     isLiquid = food.isLiquid,
                     energy = unit.fromKj(food.energyKj).trimmed(),
                     energyUnit = unit,
@@ -159,6 +170,7 @@ class FoodEditViewModel @Inject constructor(
         val food = base.copy(
             name = form.name.trim(),
             brand = form.brand.trim().ifBlank { null },
+            barcode = form.barcode.trim().let { Barcode.normalise(it) ?: it }.ifBlank { null },
             isLiquid = form.isLiquid,
             // Entered or checked by hand, so it counts as verified.
             verified = true,
@@ -235,6 +247,14 @@ fun FoodEditScreen(
                 label = { Text("Brand (optional)") },
                 singleLine = true,
                 keyboardOptions = textOptions,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = form.barcode,
+                onValueChange = { text -> viewModel.edit { it.copy(barcode = text.filter(Char::isDigit).take(13)) } },
+                label = { Text("Barcode (optional)") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
                 modifier = Modifier.fillMaxWidth(),
             )
             Row(verticalAlignment = Alignment.CenterVertically) {

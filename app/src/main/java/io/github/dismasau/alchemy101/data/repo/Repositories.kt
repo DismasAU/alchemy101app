@@ -13,6 +13,12 @@ import io.github.dismasau.alchemy101.data.local.FoodEntity
 import io.github.dismasau.alchemy101.data.local.GoalDao
 import io.github.dismasau.alchemy101.data.local.GoalEntity
 import io.github.dismasau.alchemy101.data.local.ServingEntity
+import io.github.dismasau.alchemy101.data.off.OffApi
+import io.github.dismasau.alchemy101.data.off.OffMapper
+import io.github.dismasau.alchemy101.data.off.OffParse
+import io.github.dismasau.alchemy101.data.off.OffProduct
+import io.github.dismasau.alchemy101.data.off.OpenFoodFacts
+import io.github.dismasau.alchemy101.domain.Barcode
 import io.github.dismasau.alchemy101.domain.EnergyUnit
 import io.github.dismasau.alchemy101.domain.FoodSource
 import io.github.dismasau.alchemy101.domain.MealSlot
@@ -21,15 +27,101 @@ import io.github.dismasau.alchemy101.domain.SearchQuery
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlin.coroutines.cancellation.CancellationException
 import java.time.LocalDate
 import javax.inject.Inject
 import javax.inject.Singleton
+
+/** What a scanned barcode turned out to be. */
+sealed interface BarcodeLookup {
+    /** In my foods already, or just fetched from Open Food Facts and saved there. */
+    data class Found(val foodId: Long) : BarcodeLookup
+
+    /** Listed on Open Food Facts without usable nutrition: type it in from the label. */
+    data class Incomplete(val barcode: String, val name: String?, val brand: String?) : BarcodeLookup
+
+    data class NotFound(val barcode: String) : BarcodeLookup
+
+    /** No connection, or Open Food Facts did not answer. */
+    data class Unreachable(val barcode: String) : BarcodeLookup
+}
 
 @Singleton
 class FoodRepository @Inject constructor(
     private val foodDao: FoodDao,
     private val afcdDao: AfcdDao,
+    private val off: OffApi,
 ) {
+    /**
+     * Looks [barcode] up in my foods first, which works offline, then on Open Food Facts.
+     * A product found online is saved to my foods, unverified, so the next scan is local.
+     */
+    suspend fun lookupBarcode(barcode: String, now: Long = System.currentTimeMillis()): BarcodeLookup {
+        foodDao.getByBarcode(barcode)?.let { return BarcodeLookup.Found(it.id) }
+        val response = try {
+            off.product(barcode, OpenFoodFacts.FIELDS)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return BarcodeLookup.Unreachable(barcode)
+        }
+        if (response.code() == 404) return BarcodeLookup.NotFound(barcode)
+        val body = response.body() ?: return BarcodeLookup.Unreachable(barcode)
+        val product = body["product"] as? JsonObject
+        val found = (body["status"] as? JsonPrimitive)?.content == "1"
+        if (!found || product == null) return BarcodeLookup.NotFound(barcode)
+        return when (val parsed = OffMapper.parse(barcode, product)) {
+            is OffParse.Complete -> BarcodeLookup.Found(importOff(parsed.product, now))
+            is OffParse.Incomplete -> BarcodeLookup.Incomplete(barcode, parsed.name, parsed.brand)
+        }
+    }
+
+    /**
+     * Text search of Open Food Facts, Australian products first. Only runs when asked for,
+     * never as-you-type. Null means it could not be reached.
+     */
+    suspend fun searchOnline(query: String): List<OffProduct>? {
+        val words = SearchQuery.words(query).joinToString(" ")
+        if (words.isBlank()) return emptyList()
+        suspend fun run(q: String) = OffMapper.parseHits(off.search(OpenFoodFacts.SEARCH_URL, q, 30, OpenFoodFacts.FIELDS))
+        return try {
+            run("$words ${OpenFoodFacts.AUSTRALIA_FILTER}").ifEmpty { run(words) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /** Saves an Open Food Facts product to my foods, or returns the one already there. */
+    suspend fun importOff(product: OffProduct, now: Long = System.currentTimeMillis()): Long {
+        val barcode = Barcode.normalise(product.barcode) ?: product.barcode
+        foodDao.getByBarcode(barcode)?.let { return it.id }
+        return foodDao.insertWithServings(
+            FoodEntity(
+                name = product.name,
+                brand = product.brand,
+                barcode = barcode,
+                source = FoodSource.OFF,
+                sourceRef = barcode,
+                // Crowd-sourced: stays unverified until checked against the label.
+                verified = false,
+                isLiquid = product.isLiquid,
+                energyKj = product.energyKj,
+                protein = product.protein,
+                carbs = product.carbs,
+                fat = product.fat,
+                fibre = product.fibre,
+                sugar = product.sugar,
+                sodiumMg = product.sodiumMg,
+                createdAt = now,
+            ),
+            product.servings.map { ServingEntity(foodId = 0, label = it.label, grams = it.grams) },
+        )
+    }
+
     /** My foods matching [query], or my recent foods when it is blank. */
     fun search(query: String): Flow<List<FoodEntity>> =
         SearchQuery.toMatch(query)?.let { foodDao.search(it) } ?: foodDao.recent()

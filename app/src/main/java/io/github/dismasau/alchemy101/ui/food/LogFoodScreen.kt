@@ -42,12 +42,14 @@ import io.github.dismasau.alchemy101.data.repo.DiaryRepository
 import io.github.dismasau.alchemy101.data.repo.FoodRepository
 import io.github.dismasau.alchemy101.data.repo.SettingsRepository
 import io.github.dismasau.alchemy101.domain.EnergyUnit
+import io.github.dismasau.alchemy101.domain.FoodSource
 import io.github.dismasau.alchemy101.domain.MealSlot
 import io.github.dismasau.alchemy101.domain.NutritionMath
 import io.github.dismasau.alchemy101.ui.common.AmountField
 import io.github.dismasau.alchemy101.ui.common.NutrientRow
 import io.github.dismasau.alchemy101.ui.common.parseAmount
 import io.github.dismasau.alchemy101.ui.common.trimmed
+import io.github.dismasau.alchemy101.ui.common.whole
 import io.github.dismasau.alchemy101.ui.common.weightUnit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -155,6 +157,26 @@ fun LogFoodScreen(
                 Text(food.name, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 food.brand?.takeIf { it.isNotBlank() }?.let {
                     Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+
+            if (food.source == FoodSource.OFF && !food.verified) {
+                // Crowd-sourced numbers are sometimes wrong, so show them the way the
+                // label prints them for a quick check before logging.
+                Card(
+                    onClick = onEdit,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("From Open Food Facts: check it against the label", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            "Per 100 $unitLabel: ${food.energyKj.whole()} kJ · protein ${food.protein.trimmed()} g · " +
+                                "carbs ${food.carbs.trimmed()} g · fat ${food.fat.trimmed()} g",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Text("Tap to correct it.", style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
 

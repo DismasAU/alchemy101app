@@ -58,6 +58,20 @@ fun AboutScreen(onBack: () -> Unit) {
                     "100 ml. FSANZ does not endorse this app.",
             )
             Section(
+                "Open Food Facts",
+                "Packaged products are looked up by barcode, or by name when you ask, on " +
+                    "Open Food Facts (openfoodfacts.org). Its database is made available under " +
+                    "the Open Database Licence (ODbL) v1.0, and its contents under the Database " +
+                    "Contents Licence. The data is entered by volunteers, so check it against " +
+                    "the label. Only the barcode or search words are sent; nothing about you " +
+                    "or what you log.",
+            )
+            Section(
+                "Barcode scanning",
+                "Barcodes are read on this phone with Google ML Kit. Camera images are not " +
+                    "stored or sent anywhere.",
+            )
+            Section(
                 "Energy",
                 "Energy is stored in kilojoules, as printed on Australian labels, and includes " +
                     "dietary fibre. Calories are calculated at 4.184 kJ each.",

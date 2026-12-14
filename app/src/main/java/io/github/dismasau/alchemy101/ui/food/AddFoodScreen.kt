@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
@@ -40,16 +41,19 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.dismasau.alchemy101.data.afcd.AfcdFoodEntity
 import io.github.dismasau.alchemy101.data.local.FoodEntity
+import io.github.dismasau.alchemy101.data.off.OffProduct
 import io.github.dismasau.alchemy101.data.repo.FoodRepository
 import io.github.dismasau.alchemy101.data.repo.SettingsRepository
 import io.github.dismasau.alchemy101.domain.EnergyUnit
 import io.github.dismasau.alchemy101.domain.FoodSource
 import io.github.dismasau.alchemy101.domain.MealSlot
+import io.github.dismasau.alchemy101.ui.common.AppIcons
 import io.github.dismasau.alchemy101.ui.common.energyText
 import io.github.dismasau.alchemy101.ui.common.trimmed
 import io.github.dismasau.alchemy101.ui.common.weightUnit
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -61,6 +65,14 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+
+/** Open Food Facts is only searched when asked, and the answer belongs to one query. */
+sealed interface OnlineSearch {
+    data object Idle : OnlineSearch
+    data object Loading : OnlineSearch
+    data class Results(val products: List<OffProduct>) : OnlineSearch
+    data object Unreachable : OnlineSearch
+}
 
 data class SearchResults(
     val mine: List<FoodEntity>,
@@ -92,6 +104,32 @@ class AddFoodViewModel @Inject constructor(
     val unit: StateFlow<EnergyUnit> =
         settings.energyUnit.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), EnergyUnit.KCAL)
 
+    private val _online = MutableStateFlow<OnlineSearch>(OnlineSearch.Idle)
+    val online: StateFlow<OnlineSearch> = _online
+    private var onlineJob: Job? = null
+
+    fun setQuery(text: String) {
+        if (text == query.value) return
+        query.value = text
+        // Online results were for the old words.
+        onlineJob?.cancel()
+        _online.value = OnlineSearch.Idle
+    }
+
+    fun searchOnline() {
+        val text = query.value
+        onlineJob?.cancel()
+        _online.value = OnlineSearch.Loading
+        onlineJob = viewModelScope.launch {
+            _online.value = foods.searchOnline(text)?.let { OnlineSearch.Results(it) } ?: OnlineSearch.Unreachable
+        }
+    }
+
+    /** Saves the picked Open Food Facts product to my foods, then hands back its id. */
+    fun pickOnline(product: OffProduct, onReady: (Long) -> Unit) {
+        viewModelScope.launch { onReady(foods.importOff(product)) }
+    }
+
     /** Copies the picked AFCD food into my foods, then hands back its id to log it. */
     fun pickAfcd(food: AfcdFoodEntity, onReady: (Long) -> Unit) {
         viewModelScope.launch { foods.importAfcd(food.publicFoodKey)?.let(onReady) }
@@ -105,11 +143,13 @@ fun AddFoodScreen(
     onBack: () -> Unit,
     onPick: (Long) -> Unit,
     onCreate: () -> Unit,
+    onScan: () -> Unit,
     viewModel: AddFoodViewModel = hiltViewModel(),
 ) {
     val query by viewModel.query.collectAsStateWithLifecycle()
     val results by viewModel.results.collectAsStateWithLifecycle()
     val unit by viewModel.unit.collectAsStateWithLifecycle()
+    val online by viewModel.online.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
 
     // New results start from the top; otherwise the list stays anchored to an old row.
@@ -122,6 +162,11 @@ fun AddFoodScreen(
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    IconButton(onClick = onScan) {
+                        Icon(AppIcons.Barcode, contentDescription = "Scan a barcode")
                     }
                 },
             )
@@ -146,7 +191,7 @@ fun AddFoodScreen(
         ) {
             OutlinedTextField(
                 value = query,
-                onValueChange = { viewModel.query.value = it },
+                onValueChange = viewModel::setQuery,
                 placeholder = { Text("Search foods") },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 singleLine = true,
@@ -198,6 +243,59 @@ fun AddFoodScreen(
                         }
                     }
                     if (query.isNotBlank()) {
+                        when (val state = online) {
+                            OnlineSearch.Idle -> item(key = "online-search") {
+                                FoodRow(
+                                    name = "Search Open Food Facts",
+                                    detail = "Packaged products, looked up online.",
+                                    onClick = viewModel::searchOnline,
+                                    highlight = true,
+                                )
+                            }
+                            OnlineSearch.Loading -> item(key = "online-loading") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 64.dp)
+                                        .padding(horizontal = 16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    CircularProgressIndicator(modifier = Modifier.padding(end = 16.dp))
+                                    Text("Searching Open Food Facts")
+                                }
+                            }
+                            OnlineSearch.Unreachable -> item(key = "online-failed") {
+                                FoodRow(
+                                    name = "Could not reach Open Food Facts",
+                                    detail = "Check your connection, then tap to try again.",
+                                    onClick = viewModel::searchOnline,
+                                    highlight = true,
+                                )
+                            }
+                            is OnlineSearch.Results -> {
+                                // Products already in my foods are listed above.
+                                val mine = found.mine.mapNotNull { it.barcode }.toSet()
+                                val products = state.products.filterNot { it.barcode in mine }
+                                item(key = "online-header") {
+                                    Text(
+                                        if (products.isEmpty()) "Open Food Facts: nothing more found" else "Open Food Facts",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 4.dp),
+                                    )
+                                }
+                                items(products, key = { "off-${it.barcode}" }) { product ->
+                                    FoodRow(
+                                        name = product.name,
+                                        detail = listOfNotNull(
+                                            product.brand,
+                                            per100Text(product.energyKj, product.protein, product.isLiquid, unit),
+                                        ).joinToString(" · "),
+                                        onClick = { viewModel.pickOnline(product, onPick) },
+                                    )
+                                }
+                            }
+                        }
                         item(key = "new-food") {
                             FoodRow(
                                 name = "New food",

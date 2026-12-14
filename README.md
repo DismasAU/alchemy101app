@@ -12,9 +12,10 @@ Built in slices. Done so far:
 
 1. Project setup, Room database, daily diary with manual food add, goals, kJ/Calorie toggle.
 2. Food search across my foods and the bundled Australian Food Composition Database.
+3. Barcode scanning, Open Food Facts lookups and search, and the add-from-label form.
 
-Still to come: barcode scanning with Open Food Facts, recipes and saved meals, weight log
-and chart, steps, CSV export and backup/restore, and an optional USDA online fallback.
+Still to come: recipes and saved meals, weight log and chart, steps, CSV export and
+backup/restore, and an optional USDA online fallback.
 
 ## Requirements
 
@@ -90,9 +91,10 @@ app/src/main/java/io/github/dismasau/alchemy101/
   domain/        Pure Kotlin: nutrition maths, enums. No Android imports.
   data/local/    Room entities, DAOs and the database holding the user's data.
   data/afcd/     The bundled, read-only AFCD database.
+  data/off/      Open Food Facts client and the mapping from its JSON.
   data/repo/     Repositories used by the view models.
   di/            Hilt modules.
-  ui/            One package per feature: diary, food, goals, more.
+  ui/            One package per feature: diary, food, scan, goals, more.
 app/schemas/     Exported Room schemas, one JSON file per database version.
 app/src/main/assets/afcd.db   Bundled AFCD foods, built by tools/afcd/convert_afcd.py.
 tools/afcd/      The AFCD conversion script.
@@ -100,7 +102,8 @@ app/src/test/    Unit tests, including Room DAO tests run on the JVM with Robole
 ```
 
 Stack: Kotlin, Jetpack Compose (Material 3, dark only), MVVM with repositories, Hilt,
-coroutines and Flow, Room. Minimum Android 8.0 (API 26).
+coroutines and Flow, Room, Retrofit with kotlinx.serialization, CameraX and ML Kit barcode
+scanning. Minimum Android 8.0 (API 26).
 
 ## Data rules
 
@@ -132,6 +135,40 @@ Typing in the search box looks in two places, in this order:
 Every word typed must match the start of a word in the name, in any order, so
 `chick brea` finds "Chicken, breast, lean flesh, raw". Picking an AFCD food copies it into
 my foods, where it can be edited and given servings.
+
+Those two are searched as you type and work offline. A third source is only used when
+asked for, by tapping **Search Open Food Facts** at the end of the results:
+
+3. **Open Food Facts**: packaged products, Australian ones first, then worldwide if none
+   match. Picking one saves it to my foods.
+
+## Barcode scanning
+
+The barcode button on the diary (and on the add-food screen) opens the camera. EAN-13,
+EAN-8, UPC-A and UPC-E are read on the phone by ML Kit, whose model is bundled in the APK.
+
+1. The barcode is looked up in my foods first. This works offline, so anything scanned
+   before logs without a connection.
+2. Otherwise it is looked up on Open Food Facts. A product found there is saved to my
+   foods, marked unverified, and opened ready to log with its per-100 g numbers shown for a
+   check against the label. Editing a food marks it verified.
+3. If Open Food Facts does not have it, or lists it without nutrition, **Add from label**
+   opens the new-food form with the barcode filled in, so it scans straight in next time.
+
+A barcode can also be typed. UPC-A codes are stored with a leading zero so they match
+their EAN-13 form.
+
+### Permissions and privacy
+
+The app declares two permissions: `INTERNET`, used only for Open Food Facts, and `CAMERA`,
+requested the first time the scanner is opened. Requests to Open Food Facts carry the
+barcode or the search words and a `User-Agent` of `Alchemy101/<version> (Android; personal
+app)`; it holds no contact details. To add one, as Open Food Facts prefers, edit
+`USER_AGENT` in `data/off/OpenFoodFacts.kt`.
+
+ML Kit would otherwise add the `ACCESS_NETWORK_STATE` permission and upload usage
+statistics to Google. `AndroidManifest.xml` removes that permission and the upload
+backend, so nothing is sent.
 
 ## Converting and bundling AFCD
 
@@ -175,8 +212,14 @@ already copied into my foods are not changed.
   Composition Database" PDF before distributing the app beyond personal use. The data was
   converted as described above. FSANZ does not endorse this app. The same attribution is
   shown on the in-app About screen.
+- **Open Food Facts** (online barcode lookups and search), [openfoodfacts.org](https://world.openfoodfacts.org).
+  The database is made available under the [Open Database Licence (ODbL) v1.0](https://opendatacommons.org/licenses/odbl/1-0/)
+  and its individual contents under the [Database Contents Licence](https://opendatacommons.org/licenses/dbcl/1-0/).
+  Products looked up are stored in the app's own database on the phone. The data is
+  crowd-sourced and is treated as unverified until checked against the label. The
+  attribution is shown on the in-app About screen.
+- **Google ML Kit Barcode Scanning** reads barcodes on the device.
 
-Still to be added, with their attributions:
+Still to be added, with its attribution:
 
-- Open Food Facts (barcode lookups), Open Database Licence
 - USDA FoodData Central (optional online fallback)

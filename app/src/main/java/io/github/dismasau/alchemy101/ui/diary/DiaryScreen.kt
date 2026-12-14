@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
@@ -31,6 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -52,6 +54,7 @@ import io.github.dismasau.alchemy101.domain.MealSlot
 import io.github.dismasau.alchemy101.domain.NutritionMath
 import io.github.dismasau.alchemy101.domain.sum
 import io.github.dismasau.alchemy101.ui.common.AmountField
+import io.github.dismasau.alchemy101.ui.common.AppIcons
 import io.github.dismasau.alchemy101.ui.common.ProgressLine
 import io.github.dismasau.alchemy101.ui.common.amountText
 import io.github.dismasau.alchemy101.ui.common.dayTitle
@@ -72,6 +75,7 @@ private const val TODAY_PAGE = PAGE_COUNT / 2
 @Composable
 fun DiaryScreen(
     onAdd: (LocalDate, MealSlot) -> Unit,
+    onScan: (LocalDate, MealSlot) -> Unit,
     onSetGoals: () -> Unit,
     viewModel: DiaryViewModel = hiltViewModel(),
 ) {
@@ -103,8 +107,17 @@ fun DiaryScreen(
             )
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = { onAdd(date, MealSlot.forTime(LocalTime.now())) }) {
-                Icon(Icons.Default.Add, contentDescription = "Add food")
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                SmallFloatingActionButton(
+                    onClick = { onScan(date, MealSlot.forTime(LocalTime.now())) },
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier.size(56.dp),
+                ) {
+                    Icon(AppIcons.Barcode, contentDescription = "Scan a barcode")
+                }
+                FloatingActionButton(onClick = { onAdd(date, MealSlot.forTime(LocalTime.now())) }) {
+                    Icon(Icons.Default.Add, contentDescription = "Add food")
+                }
             }
         },
     ) { padding ->

@@ -75,7 +75,7 @@ class AfcdAssetTest {
 
     @Test
     fun `picking an AFCD food copies it into my foods once`() = runTest {
-        val repo = FoodRepository(appDb.foodDao(), afcd)
+        val repo = FoodRepository(appDb.foodDao(), afcd, io.github.dismasau.alchemy101.data.off.FakeOffApi())
         val key = repo.searchAfcd("chicken breast raw").first().publicFoodKey
 
         val id = repo.importAfcd(key, now = 1)

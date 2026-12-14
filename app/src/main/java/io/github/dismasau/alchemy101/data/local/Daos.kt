@@ -24,7 +24,8 @@ interface FoodDao {
     @Query("SELECT * FROM foods WHERE id = :id")
     fun observeById(id: Long): Flow<FoodEntity?>
 
-    @Query("SELECT * FROM foods WHERE barcode = :barcode AND archived = 0 LIMIT 1")
+    /** Should two foods share a barcode, the one I have checked wins, then the newest. */
+    @Query("SELECT * FROM foods WHERE barcode = :barcode AND archived = 0 ORDER BY verified DESC, id DESC LIMIT 1")
     suspend fun getByBarcode(barcode: String): FoodEntity?
 
     /**
