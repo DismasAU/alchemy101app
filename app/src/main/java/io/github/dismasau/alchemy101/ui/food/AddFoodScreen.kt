@@ -14,20 +14,31 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.sp
+import io.github.dismasau.alchemy101.ui.common.RowDivider
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -228,18 +239,6 @@ fun AddFoodScreen(
                 },
             )
         },
-        floatingActionButton = {
-            // While a search is typed, New food moves to the end of the results instead,
-            // so it never covers them above the keyboard.
-            if (query.isBlank() && tab == TAB_FOODS) {
-                ExtendedFloatingActionButton(
-                    onClick = onCreate,
-                    icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                    text = { Text("New food") },
-                    modifier = Modifier.imePadding(),
-                )
-            }
-        },
     ) { padding ->
         Column(
             modifier = Modifier
@@ -259,15 +258,38 @@ fun AddFoodScreen(
                     )
                 },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { viewModel.setQuery("") }) {
+                            Icon(Icons.Default.Clear, contentDescription = "Clear search")
+                        }
+                    }
+                },
                 singleLine = true,
+                shape = CircleShape,
+                colors = OutlinedTextFieldDefaults.colors(
+                    unfocusedBorderColor = Color.Transparent,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp),
             )
             if (!pickOnly) {
-                PrimaryTabRow(selectedTabIndex = tab) {
-                    listOf("Foods", "Recipes", "Meals").forEachIndexed { index, label ->
-                        Tab(selected = tab == index, onClick = { tab = index }, text = { Text(label) })
+                SingleChoiceSegmentedButtonRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                ) {
+                    val tabs = listOf("Foods", "Recipes", "Meals")
+                    tabs.forEachIndexed { index, label ->
+                        SegmentedButton(
+                            selected = tab == index,
+                            onClick = { tab = index },
+                            shape = SegmentedButtonDefaults.itemShape(index, tabs.size),
+                            icon = {},
+                        ) { Text(label) }
                     }
                 }
             }
@@ -276,19 +298,39 @@ fun AddFoodScreen(
                 tab == TAB_RECIPES -> RecipeList(recipes, query, unit, onPickRecipe, onEditRecipe, onNewRecipe)
                 tab == TAB_MEALS -> MealList(meals, query, unit, viewModel::logMeal, onEditMeal)
                 found == null -> Unit
-                found.mine.isEmpty() && found.afcd.isEmpty() && query.isBlank() -> Text(
-                    "Search for a food, or tap New food to add one from its label.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(16.dp),
-                )
+                found.mine.isEmpty() && found.afcd.isEmpty() && query.isBlank() -> Column {
+                    Text(
+                        "Search for a food, or add one from its label.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                    FoodRow(
+                        name = "New food",
+                        detail = "Add it from its label.",
+                        onClick = onCreate,
+                        highlight = true,
+                        icon = Icons.Default.Add,
+                    )
+                }
                 else -> LazyColumn(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
                         .imePadding(),
-                    // Keeps the last rows clear of the New food button.
-                    contentPadding = PaddingValues(bottom = 88.dp),
+                    contentPadding = PaddingValues(bottom = 24.dp),
                 ) {
+                    if (query.isBlank()) {
+                        // In the list, not floating over it. While searching it sits at the end.
+                        item(key = "new-food-top") {
+                            FoodRow(
+                                name = "New food",
+                                detail = "Add it from its label.",
+                                onClick = onCreate,
+                                highlight = true,
+                                icon = Icons.Default.Add,
+                            )
+                        }
+                    }
                     items(found.mine, key = { "mine-${it.id}" }) { food ->
                         FoodRow(
                             name = food.name,
@@ -304,8 +346,8 @@ fun AddFoodScreen(
                             Text(
                                 "Australian food database",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 4.dp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 4.dp),
                             )
                         }
                         items(found.afcd, key = { "afcd-${it.publicFoodKey}" }) { food ->
@@ -324,6 +366,7 @@ fun AddFoodScreen(
                                     detail = "Packaged products, looked up online.",
                                     onClick = viewModel::searchOnline,
                                     highlight = true,
+                                    icon = Icons.Default.Search,
                                 )
                             }
                             OnlineSearch.Loading -> item(key = "online-loading") {
@@ -354,8 +397,8 @@ fun AddFoodScreen(
                                     Text(
                                         if (products.isEmpty()) "Open Food Facts: nothing more found" else "Open Food Facts",
                                         style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 4.dp),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 4.dp),
                                     )
                                 }
                                 items(products, key = { "off-${it.barcode}" }) { product ->
@@ -380,6 +423,7 @@ fun AddFoodScreen(
                                 },
                                 onClick = onCreate,
                                 highlight = true,
+                                icon = Icons.Default.Add,
                             )
                         }
                     }
@@ -397,7 +441,9 @@ private fun FoodRow(
     name: String,
     detail: String,
     onClick: () -> Unit,
+    /** An action rather than a food: shown in gold, with [icon] in a badge. */
     highlight: Boolean = false,
+    icon: ImageVector? = null,
     editLabel: String? = null,
     onEdit: (() -> Unit)? = null,
 ) {
@@ -405,15 +451,28 @@ private fun FoodRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .heightIn(min = 64.dp)
-            .padding(start = 16.dp, end = if (onEdit == null) 16.dp else 4.dp, top = 8.dp, bottom = 8.dp),
+            .heightIn(min = 68.dp)
+            .padding(start = 20.dp, end = if (onEdit == null) 20.dp else 8.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        if (icon != null) {
+            Box(
+                modifier = Modifier
+                    .padding(end = 16.dp)
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(22.dp))
+            }
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 name,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
+                style = if (highlight) MaterialTheme.typography.titleSmall.copy(fontSize = 16.sp) else MaterialTheme.typography.bodyLarge,
                 color = if (highlight) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
             )
             Text(
@@ -425,10 +484,12 @@ private fun FoodRow(
             )
         }
         if (onEdit != null) {
-            IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, contentDescription = editLabel) }
+            IconButton(onClick = onEdit) {
+                Icon(Icons.Default.Edit, contentDescription = editLabel, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    RowDivider()
 }
 
 private const val TAB_FOODS = 0
@@ -480,6 +541,7 @@ private fun RecipeList(
                 detail = "Add ingredients and how many servings it makes.",
                 onClick = onNew,
                 highlight = true,
+                icon = Icons.Default.Add,
             )
         }
     }

@@ -7,9 +7,23 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import io.github.dismasau.alchemy101.ui.common.AppIcons
+import java.time.LocalTime
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -99,6 +113,8 @@ fun AlchemyNav() {
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
     val showBottomBar = route == Routes.DIARY || route == Routes.MORE
+    // The day the diary is showing, so the bar's scan and add buttons log to it.
+    var diaryDay by rememberSaveable { mutableStateOf(LocalDate.now().toString()) }
 
     // Hands a chosen food back to the recipe or meal editor below, and returns to it.
     fun deliverPick(foodId: Long) {
@@ -110,7 +126,16 @@ fun AlchemyNav() {
     }
 
     Scaffold(
-        bottomBar = { if (showBottomBar) BottomBar(nav, route) },
+        bottomBar = {
+            if (showBottomBar) {
+                BottomBar(
+                    nav = nav,
+                    route = route,
+                    onScan = { nav.navigate(Routes.scan(LocalDate.parse(diaryDay), MealSlot.forTime(LocalTime.now()))) },
+                    onAdd = { nav.navigate(Routes.add(LocalDate.parse(diaryDay), MealSlot.forTime(LocalTime.now()))) },
+                )
+            }
+        },
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
     ) { padding ->
         // Centre the content at a phone-like width on a Fold's inner screen.
@@ -129,7 +154,7 @@ fun AlchemyNav() {
                 composable(Routes.DIARY) {
                     DiaryScreen(
                         onAdd = { date, slot -> nav.navigate(Routes.add(date, slot)) },
-                        onScan = { date, slot -> nav.navigate(Routes.scan(date, slot)) },
+                        onDateChange = { diaryDay = it.toString() },
                         onSetGoals = { nav.navigate(Routes.GOALS) },
                     )
                 }
@@ -280,8 +305,12 @@ fun AlchemyNav() {
     }
 }
 
+/**
+ * Diary and More at the ends, scan and add in the middle. The two actions live in the bar
+ * so nothing floats over the diary.
+ */
 @Composable
-private fun BottomBar(nav: NavHostController, route: String?) {
+private fun BottomBar(nav: NavHostController, route: String?, onScan: () -> Unit, onAdd: () -> Unit) {
     fun go(target: String) {
         if (route != target) {
             nav.navigate(target) {
@@ -291,18 +320,37 @@ private fun BottomBar(nav: NavHostController, route: String?) {
             }
         }
     }
-    NavigationBar {
+    val itemColors = NavigationBarItemDefaults.colors(
+        selectedIconColor = MaterialTheme.colorScheme.primary,
+        selectedTextColor = MaterialTheme.colorScheme.primary,
+        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+    )
+    NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
         NavigationBarItem(
             selected = route == Routes.DIARY,
             onClick = { go(Routes.DIARY) },
             icon = { Icon(Icons.Default.DateRange, contentDescription = null) },
             label = { Text("Diary") },
+            colors = itemColors,
         )
+        Row(
+            modifier = Modifier.align(Alignment.CenterVertically),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FilledTonalIconButton(onClick = onScan, shape = CircleShape, modifier = Modifier.size(56.dp)) {
+                Icon(AppIcons.Barcode, contentDescription = "Scan a barcode")
+            }
+            FilledIconButton(onClick = onAdd, shape = CircleShape, modifier = Modifier.size(56.dp)) {
+                Icon(Icons.Default.Add, contentDescription = "Add food", modifier = Modifier.size(28.dp))
+            }
+        }
         NavigationBarItem(
             selected = route == Routes.MORE,
             onClick = { go(Routes.MORE) },
             icon = { Icon(Icons.Default.Menu, contentDescription = null) },
             label = { Text("More") },
+            colors = itemColors,
         )
     }
 }

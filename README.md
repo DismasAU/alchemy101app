@@ -6,17 +6,55 @@ can be shown as kJ or Calories.
 
 It is sideloaded as an APK and is not on the Play Store.
 
-## Status
+## Summary
 
-Built in slices. Done so far:
+Version 0.4.1. What the app does today:
 
-1. Project setup, Room database, daily diary with manual food add, goals, kJ/Calorie toggle.
-2. Food search across my foods and the bundled Australian Food Composition Database.
-3. Barcode scanning, Open Food Facts lookups and search, and the add-from-label form.
-4. Recipes, saved meals, and copying a previous day or meal.
+- **Diary.** One page per day, split into Breakfast, Lunch, Dinner and Snacks. A ring shows
+  the energy left against the day's goal, with protein, carbs and fat bars beside it. Swipe
+  or use the arrows to change day; tap the date to return to today.
+- **Bottom bar.** Diary and More at the ends, with **Scan** and **Add** in the middle. Both
+  log to the day on screen and guess the meal from the time.
+- **Food search.** My own foods first, then about 1,600 generic foods from the bundled
+  Australian Food Composition Database, both offline. Open Food Facts is searched only
+  when asked.
+- **Barcode scan.** The camera reads the barcode, the app looks it up on the phone and
+  then on Open Food Facts, and the product opens ready to log. Unknown products are added
+  from the label and scan straight in next time.
+- **Servings.** Log by grams or millilitres, or by a named serving such as "1 slice".
+- **Recipes and saved meals.** Recipes are built from ingredients and logged by the
+  serving or by weight. A saved meal logs several foods with one tap.
+- **Copying.** Copy a meal from the day before, any recent meal, or a whole day, with Undo.
+- **Goals.** Daily energy and protein targets, with optional carbs and fat.
+- **kJ or Calories.** One switch changes every screen.
 
-Still to come: weight log and chart, steps, CSV export and backup/restore, and an optional
-USDA online fallback.
+Not built yet: weight log with a trend chart, steps, CSV export, backup and restore, and
+an optional USDA online fallback. Until backup exists, the only copy of the data is the
+one on the phone.
+
+Left out on purpose, but designed so they can be added: Health Connect sync, a home screen
+widget, photo or voice logging, recipe import from a link, fasting timer, water tracking,
+adaptive targets, cloud sync and micronutrient dashboards.
+
+## Install on a phone
+
+1. Download `alchemy101-<version>.apk` from the repository's **Releases** page onto the
+   phone.
+2. Open it and allow the browser or file manager to install unknown apps when asked.
+3. To update later, install the newer APK over the top. The data is kept.
+
+The APK is built for 64-bit ARM phones (`arm64-v8a`) on Android 8.0 or newer. Every
+release must be signed with the same key (see Signing), or Android refuses the update.
+
+## Build history
+
+| Version | What it added |
+|---|---|
+| 0.1.0 | Project setup, Room database, diary with manual food add, goals, kJ/Calorie switch |
+| 0.2.0 | Food search and the bundled Australian Food Composition Database |
+| 0.3.0 | Barcode scanning, Open Food Facts lookups and search, add-from-label form |
+| 0.4.0 | Recipes, saved meals, copying a previous day or meal |
+| 0.4.1 | Scan and add moved into the bottom bar; restyled diary, search and More screens |
 
 ## Requirements
 
@@ -84,6 +122,13 @@ cannot be installed.
 2. If the database schema changed, add a migration (see below).
 3. `./gradlew :app:testDebugUnitTest :app:assembleRelease`
 4. `adb install -r app/build/outputs/apk/release/app-release.apk`
+5. Commit, tag the commit `v<versionName>`, and attach the APK to a GitHub release:
+
+   ```
+   git tag v0.4.1
+   git push origin main --tags
+   gh release create v0.4.1 app/build/outputs/apk/release/app-release.apk#alchemy101-0.4.1.apk --title "Alchemy 101 0.4.1" --notes "..."
+   ```
 
 ## Project layout
 
@@ -147,7 +192,7 @@ asked for, by tapping **Search Open Food Facts** at the end of the results:
 
 ## Recipes, saved meals and copying
 
-The add-food screen has three tabs: **Foods**, **Recipes** and **Meals**.
+The add-food screen switches between **Foods**, **Recipes** and **Meals**.
 
 - **Recipes** are built from ingredients, each an amount of one of my foods. The editor
   shows whole-recipe and per-serving totals as ingredients are added. A recipe is logged by
@@ -166,7 +211,7 @@ gone, a copy falls back to the old entry's own numbers or weight.
 
 ## Barcode scanning
 
-The barcode button on the diary (and on the add-food screen) opens the camera. EAN-13,
+The barcode button in the bottom bar (and on the add-food screen) opens the camera. EAN-13,
 EAN-8, UPC-A and UPC-E are read on the phone by ML Kit, whose model is bundled in the APK.
 
 1. The barcode is looked up in my foods first. This works offline, so anything scanned

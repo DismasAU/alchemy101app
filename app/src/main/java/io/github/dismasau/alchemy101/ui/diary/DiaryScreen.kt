@@ -1,6 +1,12 @@
 package io.github.dismasau.alchemy101.ui.diary
 
 import androidx.compose.foundation.clickable
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.draw.clip
+import io.github.dismasau.alchemy101.ui.common.ProgressRing
+import io.github.dismasau.alchemy101.ui.common.RowDivider
+import io.github.dismasau.alchemy101.ui.common.dayHeading
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -32,7 +37,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -40,7 +44,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -70,7 +73,6 @@ import io.github.dismasau.alchemy101.domain.MealSlot
 import io.github.dismasau.alchemy101.domain.NutritionMath
 import io.github.dismasau.alchemy101.domain.sum
 import io.github.dismasau.alchemy101.ui.common.AmountField
-import io.github.dismasau.alchemy101.ui.common.AppIcons
 import io.github.dismasau.alchemy101.ui.common.ProgressLine
 import io.github.dismasau.alchemy101.ui.common.amountText
 import io.github.dismasau.alchemy101.ui.common.dayTitle
@@ -82,7 +84,6 @@ import io.github.dismasau.alchemy101.ui.common.whole
 import io.github.dismasau.alchemy101.ui.theme.MacroColors
 import kotlinx.coroutines.launch
 import java.time.LocalDate
-import java.time.LocalTime
 
 private const val PAGE_COUNT = 20_000
 private const val TODAY_PAGE = PAGE_COUNT / 2
@@ -91,7 +92,7 @@ private const val TODAY_PAGE = PAGE_COUNT / 2
 @Composable
 fun DiaryScreen(
     onAdd: (LocalDate, MealSlot) -> Unit,
-    onScan: (LocalDate, MealSlot) -> Unit,
+    onDateChange: (LocalDate) -> Unit,
     onSetGoals: () -> Unit,
     viewModel: DiaryViewModel = hiltViewModel(),
 ) {
@@ -104,6 +105,8 @@ fun DiaryScreen(
     var saving by remember { mutableStateOf<Pair<MealSlot, List<DiaryEntryEntity>>?>(null) }
     val snackbar = remember { SnackbarHostState() }
     val notice by viewModel.notice.collectAsStateWithLifecycle()
+    val currentOnDateChange by rememberUpdatedState(onDateChange)
+    LaunchedEffect(date) { currentOnDateChange(date) }
 
     LaunchedEffect(notice) {
         val current = notice ?: return@LaunchedEffect
@@ -124,8 +127,20 @@ fun DiaryScreen(
             CenterAlignedTopAppBar(
                 title = {
                     // Tapping the date jumps back to today.
-                    TextButton(onClick = { scope.launch { pager.animateScrollToPage(TODAY_PAGE) } }) {
-                        Text(dayTitle(date, today), style = MaterialTheme.typography.titleLarge)
+                    val (heading, detail) = dayHeading(date, today)
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .clip(MaterialTheme.shapes.small)
+                            .clickable { scope.launch { pager.animateScrollToPage(TODAY_PAGE) } }
+                            .padding(horizontal = 20.dp, vertical = 4.dp),
+                    ) {
+                        Text(heading, style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            detail,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 },
                 navigationIcon = {
@@ -139,20 +154,6 @@ fun DiaryScreen(
                     }
                 },
             )
-        },
-        floatingActionButton = {
-            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                SmallFloatingActionButton(
-                    onClick = { onScan(date, MealSlot.forTime(LocalTime.now())) },
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    modifier = Modifier.size(56.dp),
-                ) {
-                    Icon(AppIcons.Barcode, contentDescription = "Scan a barcode")
-                }
-                FloatingActionButton(onClick = { onAdd(date, MealSlot.forTime(LocalTime.now())) }) {
-                    Icon(Icons.Default.Add, contentDescription = "Add food")
-                }
-            }
         },
     ) { padding ->
         HorizontalPager(
@@ -230,8 +231,7 @@ private fun DayPage(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        // Bottom space lets the last meal scroll clear of the scan and add buttons.
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 176.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item { SummaryCard(day, onSetGoals) }
@@ -268,59 +268,79 @@ private fun DayPage(
 private fun SummaryCard(day: DayUiState, onSetGoals: () -> Unit) {
     val unit = day.unit
     val goal = day.goal
+    val eaten = day.totals.energyKj
+    val remaining = goal?.let { NutritionMath.remaining(it.energyKj, eaten) }
+    val over = remaining != null && remaining < 0
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                ProgressRing(
+                    fraction = when {
+                        goal == null -> 0f
+                        over -> 1f
+                        else -> NutritionMath.progress(eaten, goal.energyKj)
+                    },
+                    color = if (over) MaterialTheme.colorScheme.error else MacroColors.energy,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            unit.fromKj(kotlin.math.abs(remaining ?: eaten)).whole(),
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = if (over) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            "${unit.label} " + when {
+                                remaining == null -> "eaten"
+                                over -> "over"
+                                else -> "left"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    MacroLine("Protein", day.totals.protein, goal?.proteinG, MacroColors.protein)
+                    MacroLine("Carbs", day.totals.carbs, goal?.carbsG, MacroColors.carbs)
+                    MacroLine("Fat", day.totals.fat, goal?.fatG, MacroColors.fat)
+                }
+            }
             if (goal == null) {
-                Text(energyText(day.totals.energyKj, unit), style = MaterialTheme.typography.headlineMedium)
-                Text(
-                    "eaten · no targets set",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                TextButton(onClick = onSetGoals) { Text("Set goals") }
+                FilledTonalButton(onClick = onSetGoals, modifier = Modifier.fillMaxWidth()) {
+                    Text("Set calorie and protein goals")
+                }
             } else {
-                val remaining = NutritionMath.remaining(goal.energyKj, day.totals.energyKj)
-                Row(verticalAlignment = Alignment.Bottom) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(
-                        unit.fromKj(kotlin.math.abs(remaining)).whole(),
-                        style = MaterialTheme.typography.displaySmall,
-                        color = if (remaining < 0) MaterialTheme.colorScheme.error else MacroColors.energy,
+                        "${unit.fromKj(eaten).whole()} eaten",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        " ${unit.label} ${if (remaining < 0) "over" else "remaining"}",
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.padding(bottom = 6.dp),
+                        "Goal ${energyText(goal.energyKj, unit)}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                ProgressLine(NutritionMath.progress(day.totals.energyKj, goal.energyKj), MacroColors.energy)
-                Text(
-                    "${unit.fromKj(day.totals.energyKj).whole()} eaten of ${energyText(goal.energyKj, unit)}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
-            MacroLine("Protein", day.totals.protein, goal?.proteinG, MacroColors.protein)
-            MacroLine("Carbs", day.totals.carbs, goal?.carbsG, MacroColors.carbs)
-            MacroLine("Fat", day.totals.fat, goal?.fatG, MacroColors.fat)
         }
     }
 }
 
 @Composable
 private fun MacroLine(label: String, eaten: Double, target: Double?, color: Color) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(label, style = MaterialTheme.typography.labelLarge)
-            val text = if (target == null) {
-                "${eaten.whole()} g"
-            } else {
-                val left = NutritionMath.remaining(target, eaten)
-                val tail = if (left < 0) "${(-left).whole()} g over" else "${left.whole()} g left"
-                "${eaten.whole()} / ${target.whole()} g · $tail"
-            }
-            Text(text, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                if (target == null) "${eaten.whole()} g" else "${eaten.whole()} / ${target.whole()} g",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
         }
-        if (target != null) ProgressLine(NutritionMath.progress(eaten, target), color)
+        // Without a target the bar stays empty, so the three lines keep the same shape.
+        ProgressLine(if (target == null) 0f else NutritionMath.progress(eaten, target), color)
     }
 }
 
@@ -342,18 +362,20 @@ private fun MealCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                    .padding(start = 20.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(slot.label, style = MaterialTheme.typography.titleMedium)
-                    if (entries.isNotEmpty()) {
-                        Text(
-                            "${energyText(total.energyKj, unit)} · ${total.protein.whole()} g protein",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    Text(
+                        if (entries.isEmpty()) {
+                            "Nothing logged"
+                        } else {
+                            "${energyText(total.energyKj, unit)} · ${total.protein.whole()} g protein"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
                 IconButton(onClick = { menu = true }) {
                     Icon(Icons.Default.MoreVert, contentDescription = "More for ${slot.label}")
@@ -387,13 +409,13 @@ private fun MealCard(
                 }
             }
             entries.forEach { entry ->
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                RowDivider()
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { onEntryClick(entry) }
-                        .heightIn(min = 56.dp)
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                        .heightIn(min = 60.dp)
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -405,9 +427,9 @@ private fun MealCard(
                         )
                     }
                     Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(start = 12.dp)) {
-                        Text(energyText(entry.energyKj, unit))
+                        Text(energyText(entry.energyKj, unit), style = MaterialTheme.typography.titleSmall)
                         Text(
-                            "P ${entry.protein.trimmed()} g",
+                            "${entry.protein.trimmed()} g protein",
                             style = MaterialTheme.typography.bodySmall,
                             color = MacroColors.protein,
                         )

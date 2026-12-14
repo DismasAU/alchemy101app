@@ -42,3 +42,17 @@ fun dayTitle(date: LocalDate, today: LocalDate): String = when (date) {
     today.plusDays(1) -> "Tomorrow"
     else -> date.format(dayFormat)
 }
+
+private val weekdayFormat = DateTimeFormatter.ofPattern("EEEE")
+private val dateFormat = DateTimeFormatter.ofPattern("EEE d MMMM")
+private val dateWithYearFormat = DateTimeFormatter.ofPattern("d MMMM yyyy")
+
+/** The diary's two-line heading: "Today" over "Mon 14 December", or "Saturday" over "12 December 2026". */
+fun dayHeading(date: LocalDate, today: LocalDate): Pair<String, String> {
+    val relative = dayTitle(date, today)
+    return if (relative == date.format(dayFormat)) {
+        date.format(weekdayFormat) to date.format(dateWithYearFormat)
+    } else {
+        relative to date.format(dateFormat)
+    }
+}

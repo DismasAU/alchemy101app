@@ -1,9 +1,15 @@
 package io.github.dismasau.alchemy101.ui.theme
 
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 
 val Gold = Color(0xFFE8B84A)
 val Teal = Color(0xFF6FD3C1)
@@ -44,8 +50,38 @@ private val Colors = darkColorScheme(
     outlineVariant = Color(0xFF33363D),
 )
 
+/** Softer corners than the Material defaults, on everything from text fields to cards. */
+private val AppShapes = Shapes(
+    extraSmall = RoundedCornerShape(12.dp),
+    small = RoundedCornerShape(14.dp),
+    medium = RoundedCornerShape(22.dp),
+    large = RoundedCornerShape(26.dp),
+    extraLarge = RoundedCornerShape(30.dp),
+)
+
+/** Digits of equal width, so numbers line up in lists and do not jitter as they change. */
+private fun TextStyle.numeric(weight: FontWeight? = null) =
+    copy(fontFeatureSettings = "tnum", fontWeight = weight ?: fontWeight)
+
+private val AppTypography = Typography().run {
+    copy(
+        displaySmall = displaySmall.numeric(FontWeight.SemiBold),
+        headlineMedium = headlineMedium.numeric(FontWeight.SemiBold),
+        headlineSmall = headlineSmall.numeric(FontWeight.SemiBold),
+        titleLarge = titleLarge.numeric(FontWeight.SemiBold),
+        titleMedium = titleMedium.numeric(FontWeight.SemiBold),
+        titleSmall = titleSmall.numeric(FontWeight.SemiBold),
+        bodyLarge = bodyLarge.numeric(),
+        bodyMedium = bodyMedium.numeric(),
+        bodySmall = bodySmall.numeric(),
+        labelLarge = labelLarge.numeric(),
+        labelMedium = labelMedium.numeric(),
+        labelSmall = labelSmall.numeric(),
+    )
+}
+
 /** Dark only, by design. */
 @Composable
 fun AlchemyTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = Colors, content = content)
+    MaterialTheme(colorScheme = Colors, shapes = AppShapes, typography = AppTypography, content = content)
 }
